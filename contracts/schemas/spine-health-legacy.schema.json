@@ -1,0 +1,92 @@
+{
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "UP",
+        "DEGRADED",
+        "DOWN"
+      ]
+    },
+    "is_ready": {
+      "type": "boolean"
+    },
+    "snapshot_ts_utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$",
+      "maxLength": 32
+    },
+    "max_health_age_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 30000
+    },
+    "health_fail_mode": {
+      "type": "string",
+      "enum": [
+        "strict",
+        "non_strict"
+      ]
+    },
+    "last_successful_cycle_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "last_failure_reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "health_age_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    }
+  },
+  "required": [
+    "state",
+    "is_ready",
+    "snapshot_ts_utc",
+    "max_health_age_ms",
+    "health_fail_mode",
+    "last_successful_cycle_id",
+    "last_failure_reason",
+    "health_age_ms"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.cortext.invalid/pulse/1.0.0/spine-health-legacy.schema.json",
+  "title": "Pinned Spine/Tickerd legacy health adapter input",
+  "x-contract": {
+    "stable_id": "MC17",
+    "contract_version": "adapter-profile-1.0.0",
+    "schema_version": "2020-12",
+    "producer": "Existing Spine/Tickerd public health file",
+    "consumer": "L01 adapter",
+    "leaf": "L01",
+    "interfaces": "I01",
+    "compatibility": "Pinned unversioned external shape; no fake upstream version; unknown fields/enums reject.",
+    "maximum_encoded_bytes": 65536,
+    "privacy": "Restricted operational; raw reason not forwarded",
+    "retention": "Raw source never retained; normalized result per MC01",
+    "redaction": "Map reason to allowlisted code, never copy arbitrary text.",
+    "semantic_constraints": "Ignore source health_age_ms for freshness; validate actual age/readiness/profile hash. Identifier/provenance/incident fingerprint/idempotency/MAC fields are N/A because producer does not emit them; filesystem ownership + pinned adapter provenance applied in MC01."
+  }
+}

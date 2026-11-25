@@ -1,0 +1,52 @@
+{
+  "revision": "PULSE-DESIGN-20261125-R7",
+  "design_manifest_sha256": "66f7b7a764eef4c942ae952449f89782959548b1a00788249cfe58d26948429f",
+  "scope": "Step 1 foreground collection with heartbeats disabled and the in-process fake primary.",
+  "files": {
+    "requirements.txt": "9020dcfbb964b5656c83d2aae97f4b85bfd29417fc3399f8284d48cb9b8da94a",
+    "scripts/pulse": "19c5e5e8721a333462e822bbc5be22d976d728da62bad02ea890aa13f84c30af",
+    "src/pulse_monitor/__init__.py": "55c8070f1360e42372db6e71f9d1ec861fa3446a7f181c3889cd88aa26d850d0",
+    "src/pulse_monitor/artifacts.py": "d61f61bb0d5d8b1805a976e843bc97ea07c0a9c6ac4f5cce68e28b562620e973",
+    "src/pulse_monitor/cli.py": "3e5ebcdea0358740f3b0070d8d84056ee56f585053454c14c2b1fd3938b8889c",
+    "src/pulse_monitor/config.py": "a5ff6fc2a65d5f123be75f4da66760d3168bc6fba5d86f2494b95f70e19ed852",
+    "src/pulse_monitor/delivery.py": "052f4f30714d2e94d5194c38e111b73f33512774a22c965ca71d3b7543be9817",
+    "src/pulse_monitor/demo.py": "eace04ffddf2e596b60b7f0d4bf3e119efd74d56ad1fa8323c0648de5f90769a",
+    "src/pulse_monitor/engine.py": "0ee0068fecae3ed6d8803de3c89b666fac83e62b0621672fe5bdeb460c7c462f",
+    "src/pulse_monitor/evaluation.py": "1572f2c795105d92c9d12c555886336e9c5410e8cfa52fbb61c069426416b89d",
+    "src/pulse_monitor/probe_worker.py": "b492820e67556fc1daa6eb79b76ef288bb44709333a9d986233747628b27702e",
+    "src/pulse_monitor/probes.py": "838052b747ca6f614de44babf00a9ff8ded272bb9e0db88691652c92f727646d",
+    "tests/test_config.py": "1e00ace3c46b59847f2fe563208fe8cbdd9b5c1666f930e2b20b6d1314ba0cca",
+    "tests/test_engine.py": "6ea89db8af2dbddc93c12851e192cfb5acb447c13d6018b376876df9117d5b02",
+    "tests/test_evaluation.py": "1f29aa589b01eb260536ba0bc3e978f1d1fb08e787d1e365fcc3071d8db43a5b",
+    "tests/test_foreground.py": "c947bcf511ce34468a6ff8c5c368dbb19266dd80a8dc261f01dff83996b2e32c",
+    "tests/test_monitor.py": "939e53ccb904b12c6f413f7085015bfed768e5608d9f40565f9c91d1c755a7a3"
+  },
+  "verification": {
+    "system": "Darwin",
+    "python": "3.12.14",
+    "jsonschema": "4.26.0",
+    "unittest_passed": 64,
+    "foreground_cases_passed": 9,
+    "command": "PYTHONPATH=src python3 -B -W error::ResourceWarning -m unittest discover -s tests -v",
+    "coverage": [
+      "Foreground CLI completed two cycles on a five-second schedule.",
+      "A fresh fatal Spine file and running systemd fixture produced DOWN and one fake OPEN.",
+      "A stale file and an absent file both yielded UNKNOWN readiness.",
+      "A hanging probe and its child were cancelled as a group. The next polling cycle completed.",
+      "The cycle deadline yielded a result for all 32 bindings, including unstarted probes.",
+      "The run rejected heartbeat-enabled configuration and enabled real primary transports before probes or storage.",
+      "Inspection reported the last observed evaluation and off-host monitoring DISABLED."
+    ],
+    "evidence_source": "Private local fixture files and isolated subprocesses for systemd and the synchronized kernel clock in the outage cases."
+  },
+  "linux_kernel_smoke": {
+    "environment": "Existing Linux Python 3.14 container with no network and read-only probe source mount.",
+    "outcome": "UNKNOWN",
+    "reason_code": "KERNEL_CLOCK_UNSYNCHRONIZED",
+    "interpretation": "The native query completed and withheld clock trust on an unsynchronized kernel."
+  },
+  "authoritative_project_sync": {
+    "result": "PENDING",
+    "reason": "SSH connection timed out before validation or sync."
+  }
+}

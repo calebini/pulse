@@ -1,0 +1,37 @@
+{
+  "contract": "pulse.delivery-capability",
+  "version": "1.0.0",
+  "id": "assessment:two-route-result",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "subject": "service",
+  "host_id": "host-example",
+  "service_id": "spine",
+  "capability": "PARTIAL",
+  "assessed_at": "2026-11-24T20:00:00Z",
+  "routes": [
+    {
+      "route_id": "reminders-a",
+      "capability": "AVAILABLE",
+      "reason_code": "QUALIFIED_ROUTE_AVAILABLE",
+      "evidence_refs": [
+        "evidence:reminders-a"
+      ]
+    },
+    {
+      "route_id": "reminders-b",
+      "capability": "UNKNOWN",
+      "reason_code": "EVIDENCE_MISSING",
+      "evidence_refs": []
+    }
+  ],
+  "evidence_refs": [
+    "evidence:reminders-a"
+  ]
+}

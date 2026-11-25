@@ -1,0 +1,938 @@
+[
+  {
+    "file": "valid/probe-result.json",
+    "schema": "probe-result.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/probe-result.missing-required.json",
+    "schema": "probe-result.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/probe-result.unknown-field.json",
+    "schema": "probe-result.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/probe-result.unknown-enum-or-type.json",
+    "schema": "probe-result.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/probe-result.incompatible-version.json",
+    "schema": "probe-result.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/probe-result.invalid-timestamp.json",
+    "schema": "probe-result.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/delivery-capability.json",
+    "schema": "delivery-capability.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/delivery-capability.missing-required.json",
+    "schema": "delivery-capability.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/delivery-capability.unknown-field.json",
+    "schema": "delivery-capability.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/delivery-capability.unknown-enum-or-type.json",
+    "schema": "delivery-capability.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/delivery-capability.incompatible-version.json",
+    "schema": "delivery-capability.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/delivery-capability.invalid-timestamp.json",
+    "schema": "delivery-capability.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/health-snapshot.json",
+    "schema": "health-snapshot.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/health-snapshot.missing-required.json",
+    "schema": "health-snapshot.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/health-snapshot.unknown-field.json",
+    "schema": "health-snapshot.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/health-snapshot.unknown-enum-or-type.json",
+    "schema": "health-snapshot.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/health-snapshot.incompatible-version.json",
+    "schema": "health-snapshot.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/health-snapshot.invalid-timestamp.json",
+    "schema": "health-snapshot.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/pulse-artifact.json",
+    "schema": "pulse-artifact.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/pulse-artifact.missing-required.json",
+    "schema": "pulse-artifact.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/pulse-artifact.unknown-field.json",
+    "schema": "pulse-artifact.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/pulse-artifact.unknown-enum-or-type.json",
+    "schema": "pulse-artifact.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/pulse-artifact.incompatible-version.json",
+    "schema": "pulse-artifact.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/pulse-artifact.invalid-timestamp.json",
+    "schema": "pulse-artifact.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/incident.json",
+    "schema": "incident.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/incident.missing-required.json",
+    "schema": "incident.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/incident.unknown-field.json",
+    "schema": "incident.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/incident.unknown-enum-or-type.json",
+    "schema": "incident.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/incident.incompatible-version.json",
+    "schema": "incident.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/incident.invalid-timestamp.json",
+    "schema": "incident.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/incident-transition.json",
+    "schema": "incident-transition.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/incident-transition.missing-required.json",
+    "schema": "incident-transition.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/incident-transition.unknown-field.json",
+    "schema": "incident-transition.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/incident-transition.unknown-enum-or-type.json",
+    "schema": "incident-transition.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/incident-transition.incompatible-version.json",
+    "schema": "incident-transition.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/incident-transition.invalid-timestamp.json",
+    "schema": "incident-transition.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/routing-decision.json",
+    "schema": "routing-decision.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/routing-decision.missing-required.json",
+    "schema": "routing-decision.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/routing-decision.unknown-field.json",
+    "schema": "routing-decision.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/routing-decision.unknown-enum-or-type.json",
+    "schema": "routing-decision.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/routing-decision.incompatible-version.json",
+    "schema": "routing-decision.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/routing-decision.invalid-timestamp.json",
+    "schema": "routing-decision.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/outbox-record.json",
+    "schema": "outbox-record.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/outbox-record.missing-required.json",
+    "schema": "outbox-record.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/outbox-record.unknown-field.json",
+    "schema": "outbox-record.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/outbox-record.unknown-enum-or-type.json",
+    "schema": "outbox-record.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/outbox-record.incompatible-version.json",
+    "schema": "outbox-record.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/outbox-record.invalid-timestamp.json",
+    "schema": "outbox-record.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/delivery-attempt.json",
+    "schema": "delivery-attempt.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/delivery-attempt.missing-required.json",
+    "schema": "delivery-attempt.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/delivery-attempt.unknown-field.json",
+    "schema": "delivery-attempt.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/delivery-attempt.unknown-enum-or-type.json",
+    "schema": "delivery-attempt.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/delivery-attempt.incompatible-version.json",
+    "schema": "delivery-attempt.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/delivery-attempt.invalid-timestamp.json",
+    "schema": "delivery-attempt.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/delivery-receipt.json",
+    "schema": "delivery-receipt.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/delivery-receipt.missing-required.json",
+    "schema": "delivery-receipt.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/delivery-receipt.unknown-field.json",
+    "schema": "delivery-receipt.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/delivery-receipt.unknown-enum-or-type.json",
+    "schema": "delivery-receipt.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/delivery-receipt.incompatible-version.json",
+    "schema": "delivery-receipt.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/delivery-receipt.invalid-timestamp.json",
+    "schema": "delivery-receipt.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/heartbeat.json",
+    "schema": "heartbeat.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/heartbeat.missing-required.json",
+    "schema": "heartbeat.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/heartbeat.unknown-field.json",
+    "schema": "heartbeat.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/heartbeat.unknown-enum-or-type.json",
+    "schema": "heartbeat.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/heartbeat.incompatible-version.json",
+    "schema": "heartbeat.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/heartbeat.invalid-timestamp.json",
+    "schema": "heartbeat.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/deadman-observation.json",
+    "schema": "deadman-observation.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/deadman-observation.missing-required.json",
+    "schema": "deadman-observation.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/deadman-observation.unknown-field.json",
+    "schema": "deadman-observation.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/deadman-observation.unknown-enum-or-type.json",
+    "schema": "deadman-observation.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/deadman-observation.incompatible-version.json",
+    "schema": "deadman-observation.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/deadman-observation.invalid-timestamp.json",
+    "schema": "deadman-observation.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/recovery-evidence.json",
+    "schema": "recovery-evidence.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/recovery-evidence.missing-required.json",
+    "schema": "recovery-evidence.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/recovery-evidence.unknown-field.json",
+    "schema": "recovery-evidence.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/recovery-evidence.unknown-enum-or-type.json",
+    "schema": "recovery-evidence.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/recovery-evidence.incompatible-version.json",
+    "schema": "recovery-evidence.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/recovery-evidence.invalid-timestamp.json",
+    "schema": "recovery-evidence.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/runtime-config.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/runtime-config.missing-required.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/runtime-config.unknown-field.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/runtime-config.unknown-enum-or-type.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/runtime-config.incompatible-version.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/runtime-config.invalid-timestamp.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/approved-route-policy.json",
+    "schema": "approved-route-policy.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/approved-route-policy.missing-required.json",
+    "schema": "approved-route-policy.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/approved-route-policy.unknown-field.json",
+    "schema": "approved-route-policy.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/approved-route-policy.unknown-enum-or-type.json",
+    "schema": "approved-route-policy.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/approved-route-policy.incompatible-version.json",
+    "schema": "approved-route-policy.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/approved-route-policy.invalid-timestamp.json",
+    "schema": "approved-route-policy.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/heartbeat-ack.json",
+    "schema": "heartbeat-ack.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/heartbeat-ack.missing-required.json",
+    "schema": "heartbeat-ack.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/heartbeat-ack.unknown-field.json",
+    "schema": "heartbeat-ack.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/heartbeat-ack.unknown-enum-or-type.json",
+    "schema": "heartbeat-ack.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/heartbeat-ack.incompatible-version.json",
+    "schema": "heartbeat-ack.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/heartbeat-ack.invalid-timestamp.json",
+    "schema": "heartbeat-ack.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/spine-health-legacy.json",
+    "schema": "spine-health-legacy.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/spine-health-legacy.missing-required.json",
+    "schema": "spine-health-legacy.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/spine-health-legacy.unknown-field.json",
+    "schema": "spine-health-legacy.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/spine-health-legacy.unknown-enum-or-type.json",
+    "schema": "spine-health-legacy.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/spine-health-legacy.incompatible-version.json",
+    "schema": "spine-health-legacy.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "valid/transport-request.json",
+    "schema": "transport-request.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/transport-request.missing-required.json",
+    "schema": "transport-request.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/transport-request.unknown-field.json",
+    "schema": "transport-request.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/transport-request.unknown-enum-or-type.json",
+    "schema": "transport-request.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/transport-request.incompatible-version.json",
+    "schema": "transport-request.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/transport-request.invalid-timestamp.json",
+    "schema": "transport-request.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/inspection-result.json",
+    "schema": "inspection-result.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/inspection-result.missing-required.json",
+    "schema": "inspection-result.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/inspection-result.unknown-field.json",
+    "schema": "inspection-result.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/inspection-result.unknown-enum-or-type.json",
+    "schema": "inspection-result.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/inspection-result.incompatible-version.json",
+    "schema": "inspection-result.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/inspection-result.invalid-timestamp.json",
+    "schema": "inspection-result.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "valid/integration-result.json",
+    "schema": "integration-result.schema.json",
+    "expected": "accept",
+    "purpose": "representative shape"
+  },
+  {
+    "file": "invalid/integration-result.missing-required.json",
+    "schema": "integration-result.schema.json",
+    "expected": "reject",
+    "purpose": "required field absent"
+  },
+  {
+    "file": "invalid/integration-result.unknown-field.json",
+    "schema": "integration-result.schema.json",
+    "expected": "reject",
+    "purpose": "closed object rejects unknown fields"
+  },
+  {
+    "file": "invalid/integration-result.unknown-enum-or-type.json",
+    "schema": "integration-result.schema.json",
+    "expected": "reject",
+    "purpose": "unknown enum or wrong required-field type"
+  },
+  {
+    "file": "invalid/integration-result.incompatible-version.json",
+    "schema": "integration-result.schema.json",
+    "expected": "reject",
+    "purpose": "unsupported version or forbidden external version extension"
+  },
+  {
+    "file": "invalid/integration-result.invalid-timestamp.json",
+    "schema": "integration-result.schema.json",
+    "expected": "reject",
+    "purpose": "format-aware invalid RFC3339 rejection"
+  },
+  {
+    "file": "invalid/probe-result.pass-stale.json",
+    "schema": "probe-result.schema.json",
+    "expected": "reject",
+    "purpose": "schema-expressible state constraint"
+  },
+  {
+    "file": "invalid/health-snapshot.up-not-ready.json",
+    "schema": "health-snapshot.schema.json",
+    "expected": "reject",
+    "purpose": "schema-expressible state constraint"
+  },
+  {
+    "file": "invalid/delivery-receipt.accepted-without-provider.json",
+    "schema": "delivery-receipt.schema.json",
+    "expected": "reject",
+    "purpose": "schema-expressible state constraint"
+  },
+  {
+    "file": "invalid/recovery-evidence.too-short.json",
+    "schema": "recovery-evidence.schema.json",
+    "expected": "reject",
+    "purpose": "schema-expressible state constraint"
+  },
+  {
+    "file": "invalid/integration-result.masked-success.json",
+    "schema": "integration-result.schema.json",
+    "expected": "reject",
+    "purpose": "schema-expressible state constraint"
+  },
+  {
+    "file": "invalid/heartbeat.unavailable-with-digest.json",
+    "schema": "heartbeat.schema.json",
+    "expected": "reject",
+    "purpose": "schema-expressible state constraint"
+  },
+  {
+    "file": "invalid/outbox-record.unbounded-attempts.json",
+    "schema": "outbox-record.schema.json",
+    "expected": "reject",
+    "purpose": "schema-expressible state constraint"
+  },
+  {
+    "file": "valid/runtime-config.deadman.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "accept",
+    "purpose": "component-specific required fields; enrolled host/key/arming binding"
+  },
+  {
+    "file": "invalid/runtime-config.wrong-source-locator.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "native source kinds reject unrelated path fields"
+  },
+  {
+    "file": "valid/runtime-config.enabled.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "accept",
+    "purpose": "Paired Monitor has an explicit sender mode, URL, key and protocol timing."
+  },
+  {
+    "file": "invalid/runtime-config.disabled-with-receiver.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "Standalone Monitor rejects inactive receiver_url."
+  },
+  {
+    "file": "invalid/runtime-config.disabled-with-key.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "Standalone Monitor rejects inactive credential_ref."
+  },
+  {
+    "file": "invalid/runtime-config.disabled-with-timer.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "Standalone Monitor rejects inactive heartbeat_interval_ms."
+  },
+  {
+    "file": "invalid/runtime-config.disabled-with-protocol-versions.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "Standalone Monitor rejects inactive supported_versions."
+  },
+  {
+    "file": "invalid/runtime-config.enabled-missing-receiver-url.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "Enabled Monitor requires receiver_url."
+  },
+  {
+    "file": "invalid/runtime-config.enabled-missing-credential-ref.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "Enabled Monitor requires credential_ref."
+  },
+  {
+    "file": "invalid/runtime-config.enabled-missing-heartbeat-interval-ms.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "Enabled Monitor requires heartbeat_interval_ms."
+  },
+  {
+    "file": "invalid/runtime-config.disabled-with-ack-probe.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "Standalone Monitor rejects a contradictory ACK probe binding."
+  },
+  {
+    "file": "invalid/runtime-config.missing-heartbeat-selector.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "An absent Monitor mode cannot silently enable or disable heartbeat."
+  },
+  {
+    "file": "invalid/runtime-config.nonboolean-heartbeat-selector.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "The selector must be a JSON boolean."
+  },
+  {
+    "file": "invalid/runtime-config.deadman-with-monitor-selector.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "A Monitor selector cannot disable receiver obligations."
+  },
+  {
+    "file": "valid/inspection-result.awaiting-ack.json",
+    "schema": "inspection-result.schema.json",
+    "expected": "accept",
+    "purpose": "Successful Monitor health inspection can report AWAITING_ACK independently of service health."
+  },
+  {
+    "file": "valid/inspection-result.ack-current.json",
+    "schema": "inspection-result.schema.json",
+    "expected": "accept",
+    "purpose": "Successful Monitor health inspection can report ACK_CURRENT independently of service health."
+  },
+  {
+    "file": "valid/inspection-result.ack-overdue.json",
+    "schema": "inspection-result.schema.json",
+    "expected": "accept",
+    "purpose": "Successful Monitor health inspection can report ACK_OVERDUE independently of service health."
+  },
+  {
+    "file": "invalid/inspection-result.missing-coverage.json",
+    "schema": "inspection-result.schema.json",
+    "expected": "reject",
+    "purpose": "A successful health response reports configured off-host monitoring status."
+  },
+  {
+    "file": "invalid/inspection-result.unknown-coverage.json",
+    "schema": "inspection-result.schema.json",
+    "expected": "reject",
+    "purpose": "Unsupported coverage states reject."
+  },
+  {
+    "file": "invalid/inspection-result.coverage-on-failed-read.json",
+    "schema": "inspection-result.schema.json",
+    "expected": "reject",
+    "purpose": "A failed health read cannot assert monitoring coverage."
+  },
+  {
+    "file": "valid/runtime-config.two-routes.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "accept",
+    "purpose": "Standalone Monitor with an explicitly qualified synthetic MC03 service evidence source for each of two expected routes."
+  },
+  {
+    "file": "invalid/runtime-config.inventory-empty.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "At least one expected route is required."
+  },
+  {
+    "file": "valid/runtime-config.inventory-all-null.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "accept",
+    "purpose": "Operator declares the expected route even when no stage is instrumented."
+  },
+  {
+    "file": "invalid/runtime-config.inventory-missing-stage.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "An uninstrumented stage must appear explicitly as null."
+  },
+  {
+    "file": "invalid/runtime-config.inventory-omitted.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "No implicit service route inventory on Monitor startup."
+  },
+  {
+    "file": "invalid/runtime-config.deadman-service-inventory.json",
+    "schema": "runtime-config.schema.json",
+    "expected": "reject",
+    "purpose": "Deadman receiver rejects Monitor-only service inventory."
+  },
+  {
+    "file": "valid/delivery-capability.producer-a.json",
+    "schema": "delivery-capability.schema.json",
+    "expected": "accept",
+    "purpose": "Public evidence from route A\u2019s synthetic full-route MC03 source; advertises no information about B."
+  },
+  {
+    "file": "valid/delivery-capability.a-known-b-missing.json",
+    "schema": "delivery-capability.schema.json",
+    "expected": "accept",
+    "purpose": "Expected full-inventory output where route A is available and B lacks evidence."
+  },
+  {
+    "file": "valid/routing-decision.current-status.json",
+    "schema": "routing-decision.schema.json",
+    "expected": "accept",
+    "purpose": "First CURRENT_STATUS for the logical route uses the sole slot 0."
+  },
+  {
+    "file": "valid/outbox-record.current-status.json",
+    "schema": "outbox-record.schema.json",
+    "expected": "accept",
+    "purpose": "First CURRENT_STATUS for the logical route uses the sole slot 0."
+  }
+]

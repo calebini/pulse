@@ -1,0 +1,71 @@
+{
+  "version": "2.0.0",
+  "id": "approved-route-policy:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "policy_revision": 1,
+  "routes": [
+    {
+      "route_id": "operator-primary",
+      "audience": "operator",
+      "enabled": false,
+      "primary": {
+        "profile_id": "openclaw-send-2026.6.6-1",
+        "channel": "example-channel",
+        "destination_ref": "example-operator",
+        "credential_ref": "example-primary",
+        "destination_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "fallback": {
+        "profile_id": "unbound-provider-v1",
+        "endpoint": "https://provider.example.invalid/send",
+        "destination_ref": "example-operator",
+        "credential_ref": "example-fallback",
+        "destination_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "allowed_classes": [
+        "LOW",
+        "IMPACT",
+        "CRITICAL",
+        "UNCERTAIN",
+        "RECOVERY"
+      ],
+      "approval": {
+        "approver": "fixture-only",
+        "reference": "example-not-authorization",
+        "approved_at": "2026-11-24T20:00:00Z",
+        "expires_at": "2026-11-25T20:00:00Z"
+      }
+    },
+    {
+      "route_id": "family-primary",
+      "audience": "family",
+      "enabled": false,
+      "allowed_classes": [
+        "IMPACT",
+        "CRITICAL",
+        "UNCERTAIN",
+        "RECOVERY"
+      ],
+      "approval": {
+        "approver": "fixture-only",
+        "reference": "example-not-authorization",
+        "approved_at": "2026-11-24T20:00:00Z",
+        "expires_at": "2026-11-25T20:00:00Z"
+      }
+    }
+  ],
+  "operator_update_seconds": 21600,
+  "family_update_seconds": 86400,
+  "operator_cap_per_10min": 6,
+  "family_cap_per_10min": 3,
+  "unknown_escalate_seconds": 120,
+  "suppression": [],
+  "green_pulse_enabled": false
+}

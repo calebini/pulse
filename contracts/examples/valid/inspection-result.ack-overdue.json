@@ -1,0 +1,21 @@
+{
+  "contract": "pulse.inspection-result",
+  "version": "2.0.0",
+  "id": "inspection-result:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "operation": "health",
+  "result": "OK",
+  "health_state": "DOWN",
+  "record_refs": [
+    "health-snapshot:sample"
+  ],
+  "reason_code": "INSPECTION_COMPLETE",
+  "off_host_monitoring": "ACK_OVERDUE"
+}

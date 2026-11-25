@@ -1,0 +1,23 @@
+{
+  "audit_brief_hash": "358c45765ec7372901fff63df4e78d57cb84ba8bf694bcd05d3db0db6170892f",
+  "audit_manifest_path": "change_audit/audit_manifest.json",
+  "boundary_preserved": false,
+  "failure_reason": null,
+  "feedback_counts": {
+    "blocker": 0,
+    "major": 2,
+    "minor": 0,
+    "nit": 0
+  },
+  "generated_at": "2026-11-24T21:36:58.546337+00:00",
+  "in_scope_feedback_ids": [
+    "consistency-001",
+    "consistency-002"
+  ],
+  "out_of_scope_feedback_ids": [],
+  "profile": "consistency",
+  "recommended_next_action": "manual_patch",
+  "schema_version": "change-audit-report-v1",
+  "source_feedback_path": "change_audit/change_audit_feedback.json",
+  "verdict": "needs_revision"
+}

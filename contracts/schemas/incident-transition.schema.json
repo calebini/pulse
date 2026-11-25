@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.cortext.invalid/pulse/1.0.0/incident-transition.schema.json",
+  "title": "Incident transition",
+  "type": "object",
+  "properties": {
+    "contract": {
+      "const": "pulse.incident-transition"
+    },
+    "version": {
+      "const": "1.0.0"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+      "maxLength": 27
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "enum": [
+            "monitor",
+            "deadman",
+            "operator",
+            "adapter",
+            "producer"
+          ]
+        },
+        "build_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+        },
+        "config_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 71,
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "OBSERVED",
+            "INFERRED",
+            "SYNTHETIC"
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "build_id",
+        "config_digest",
+        "basis"
+      ],
+      "additionalProperties": false
+    },
+    "episode_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "incident_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "from_state": {
+      "type": "string",
+      "enum": [
+        "ABSENT",
+        "PENDING",
+        "OPEN",
+        "RECOVERING",
+        "RESOLVED"
+      ]
+    },
+    "to_state": {
+      "type": "string",
+      "enum": [
+        "PENDING",
+        "OPEN",
+        "RECOVERING",
+        "RESOLVED"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "OPEN",
+        "ESCALATE",
+        "RECOVERING",
+        "RESOLVED",
+        "RELAPSE",
+        "UPDATE"
+      ]
+    },
+    "reason_code": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+      },
+      "minItems": 0,
+      "maxItems": 32,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "contract",
+    "version",
+    "id",
+    "created_at",
+    "correlation_id",
+    "provenance",
+    "episode_id",
+    "incident_ref",
+    "revision",
+    "from_state",
+    "to_state",
+    "kind",
+    "reason_code",
+    "evidence_refs"
+  ],
+  "additionalProperties": false,
+  "x-contract": {
+    "stable_id": "MC07",
+    "contract_version": "1.0.0",
+    "schema_version": "2020-12",
+    "producer": "L04/L09",
+    "consumer": "L03; L05; audit",
+    "leaf": "L04",
+    "interfaces": "I06",
+    "compatibility": "Exact supported version; closed fields/enums; changes require explicit profile/version rollout.",
+    "privacy": "Restricted operational; safe projection only; no secrets/private message content.",
+    "redaction": "Allowlist fields and template rendering before persistence or transport.",
+    "maximum_encoded_bytes": 65536,
+    "retention": "90 days after resolution; live records protected",
+    "semantic_constraints": "Legal edges and revision uniqueness are cross-record C09 requirements. Correlation_id binds source evaluation; episode ties fingerprint via incident_ref. No independent transport auth/idempotency key applies.",
+    "identifier_policy": "Common record IDs: bounded ASCII tokens; UUID episode/boot IDs; SHA-256 fingerprints and idempotency keys only where applicable.",
+    "timestamp_policy": "RFC 3339 UTC Z; monotonic duration and cross-record ordering verified separately."
+  }
+}

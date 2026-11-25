@@ -1,0 +1,60 @@
+{
+  "draft_hash": "358c45765ec7372901fff63df4e78d57cb84ba8bf694bcd05d3db0db6170892f",
+  "feedback": [
+    {
+      "affected_sections": [
+        "inputs/specs/leaves/openclaw.md: State, lifecycle, degraded/unavailable and persistence",
+        "inputs/contracts/INDEX.md: Shared interpretation",
+        "inputs/contracts/schemas/transport-request.schema.json: MC18 semantic_constraints",
+        "inputs/specs/leaves/outbox.md: L06.2"
+      ],
+      "authority_impact": null,
+      "baseline_severity": "major",
+      "claim": "L07 requires a stable request digest across retries, whereas MC18 requires changing the attempt reference included in that digest.",
+      "determinism_impact": "major",
+      "evidence": "inputs/specs/leaves/openclaw.md states: 'Same logical key and payload produce the same request digest.' inputs/contracts/INDEX.md, Shared interpretation, defines request_digest as hashing canonical normalized MC18 bytes. inputs/contracts/schemas/transport-request.schema.json, MC18 semantic_constraints, explicitly says 'attempt_ref changes' across safe retries. Counterexample: attempt 1 fails before connection and attempt 2 safely retries the same notification. Their MC18 attempt_ref values differ, so their canonical request digests must differ despite identical notification key and message. Reusing the digest would break L06.2's binding of the persisted attempt to its request.",
+      "feedback_id": "consistency-001",
+      "in_scope": true,
+      "invariant_violated": "artifact_integrity",
+      "issue_fingerprint": "27b97f306bbef5d08a47a029591396cb642ae2f1765353628ffe746242408d50",
+      "issue_id": "iss_27b97f306bbef5d0",
+      "issue_type": "cross_document_contradiction",
+      "normalized_severity": "major",
+      "oscillation_key": null,
+      "recommended_change": "Align L07 with MC18: notification key and message payload digest remain stable across safe retries, while request_digest is recomputed over each attempt's canonical MC18 request, including its distinct attempt_ref.",
+      "rubric_impact": null,
+      "severity_rationale": "The contradiction directly affects standalone primary delivery retries and the integrity of durable attempt/request bindings."
+    },
+    {
+      "affected_sections": [
+        "inputs/specs/leaves/incidents.md: L04.2",
+        "inputs/specs/leaves/policy.md: L05.3",
+        "inputs/specs/interfaces/persistence.md: I07",
+        "inputs/specs/leaves/storage.md: L03.1"
+      ],
+      "authority_impact": null,
+      "baseline_severity": "major",
+      "claim": "Reopening a resolved episode permits another resolution transition, but the fixed RESOLVED notification key cannot represent its new resolution notice.",
+      "determinism_impact": "major",
+      "evidence": "inputs/specs/leaves/incidents.md, L04.2, requires a condition returning within 300 seconds to reopen the same episode and requires RECOVERING \u2192 RESOLVED to produce 'one resolution per prior recipient still authorized.' inputs/specs/leaves/policy.md, L05.3, derives notification keys from episode_id, route_id, kind and slot and fixes RESOLVED slot=0. inputs/specs/leaves/storage.md, L03.1, makes that key unique; inputs/specs/interfaces/persistence.md, I07, returns an existing key or rejects a changed payload as CONFLICT. Counterexample: a recipient receives the first resolution; the fault relapses 30 seconds later and subsequently passes a new 60-second recovery window. The required second resolution has exactly the first resolution's key, so it cannot become a distinct intent without replaying or modifying the earlier delivered notification.",
+      "feedback_id": "consistency-002",
+      "in_scope": true,
+      "invariant_violated": "replay_idempotency",
+      "issue_fingerprint": "aaadc684b8109ca9e9239956120331df97cb0bbfb32b719b3e45c7273ae7715d",
+      "issue_id": "iss_aaadc684b8109ca9",
+      "issue_type": "cross_document_contradiction",
+      "normalized_severity": "major",
+      "oscillation_key": null,
+      "recommended_change": "Give each genuine resolution transition a durable resolution ordinal or transition-derived slot, stable across retries of that transition. Preserve episode identity, previous notification keys, attempt budgets and destination rate limits across relapse.",
+      "rubric_impact": null,
+      "severity_rationale": "This conflict can suppress a required recovery notice during ordinary standalone operation; correcting it must distinguish a new lifecycle event from replay of an old send."
+    }
+  ],
+  "profile": "consistency",
+  "reviewer": {
+    "model": "GPT-6",
+    "name": "Codex",
+    "version": "1.0"
+  },
+  "round_number": 1
+}

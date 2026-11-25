@@ -1,0 +1,9 @@
+{
+  "is_ready": false,
+  "snapshot_ts_utc": "2026-11-24T20:00:00+00:00",
+  "max_health_age_ms": 5000,
+  "health_fail_mode": "strict",
+  "last_successful_cycle_id": null,
+  "last_failure_reason": "fatal_threshold_exceeded",
+  "health_age_ms": 0
+}

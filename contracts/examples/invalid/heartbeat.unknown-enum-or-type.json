@@ -1,0 +1,37 @@
+{
+  "contract": "pulse.heartbeat",
+  "version": "1.0.0",
+  "id": "heartbeat:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "host_id": "host-example",
+  "boot_id": "00000000-0000-4000-8000-000000000001",
+  "sequence": 1,
+  "evaluation_sequence": 1,
+  "observed_at": "2026-11-24T20:00:00Z",
+  "operational": "FUTURE_STATE",
+  "service_delivery": "UNAVAILABLE",
+  "alert_delivery": "UNKNOWN",
+  "artifact_state": "PUBLISHED",
+  "artifact_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "active_summaries": [
+    {
+      "episode_id": "00000000-0000-4000-8000-000000000001",
+      "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "severity": "CRITICAL",
+      "origin_key": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "route_id": "family-primary",
+      "primary_outcome": "UNKNOWN"
+    }
+  ],
+  "semantic_recoveries": [],
+  "summary_truncated": false,
+  "key_id": "fixture-key-v1",
+  "mac": "0000000000000000000000000000000000000000000000000000000000000000"
+}

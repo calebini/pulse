@@ -1,0 +1,248 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.cortext.invalid/pulse/1.0.0/probe-result.schema.json",
+  "title": "Probe/check result",
+  "type": "object",
+  "properties": {
+    "contract": {
+      "const": "pulse.probe-result"
+    },
+    "version": {
+      "const": "1.0.0"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+      "maxLength": 27
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "enum": [
+            "monitor",
+            "deadman",
+            "operator",
+            "adapter",
+            "producer"
+          ]
+        },
+        "build_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+        },
+        "config_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 71,
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "OBSERVED",
+            "INFERRED",
+            "SYNTHETIC"
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "build_id",
+        "config_digest",
+        "basis"
+      ],
+      "additionalProperties": false
+    },
+    "check_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "host_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "service_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+      "maxLength": 27
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4000
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "PASS",
+        "FAIL",
+        "UNKNOWN",
+        "TIMEOUT"
+      ]
+    },
+    "quality": {
+      "type": "string",
+      "enum": [
+        "FRESH",
+        "STALE",
+        "INVALID",
+        "INCOMPATIBLE",
+        "MISSING"
+      ]
+    },
+    "required": {
+      "type": "boolean"
+    },
+    "reason_code": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+      },
+      "minItems": 0,
+      "maxItems": 32,
+      "uniqueItems": true
+    },
+    "source_digest": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "producer_state": {
+      "type": "string",
+      "enum": [
+        "UP",
+        "DEGRADED",
+        "DOWN"
+      ]
+    },
+    "liveness": {
+      "type": "string",
+      "enum": [
+        "ALIVE",
+        "DEAD",
+        "UNKNOWN"
+      ]
+    },
+    "readiness": {
+      "type": "string",
+      "enum": [
+        "READY",
+        "NOT_READY",
+        "UNKNOWN"
+      ]
+    },
+    "capability": {
+      "type": "string",
+      "enum": [
+        "AVAILABLE",
+        "PARTIAL",
+        "UNAVAILABLE",
+        "UNKNOWN"
+      ]
+    },
+    "source_cycle_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "source_time": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+      "maxLength": 27
+    }
+  },
+  "required": [
+    "contract",
+    "version",
+    "id",
+    "created_at",
+    "correlation_id",
+    "provenance",
+    "check_id",
+    "host_id",
+    "service_id",
+    "observed_at",
+    "duration_ms",
+    "outcome",
+    "quality",
+    "required",
+    "reason_code",
+    "evidence_refs"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "PASS"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "quality": {
+            "const": "FRESH"
+          }
+        }
+      }
+    }
+  ],
+  "x-contract": {
+    "stable_id": "MC01",
+    "contract_version": "1.0.0",
+    "schema_version": "2020-12",
+    "producer": "L01 source adapter",
+    "consumer": "L01 runner; L02 aggregator",
+    "leaf": "L01",
+    "interfaces": "I01\u2013I04",
+    "compatibility": "Exact supported version; closed fields/enums; changes require explicit profile/version rollout.",
+    "privacy": "Restricted operational; safe projection only; no secrets/private message content.",
+    "redaction": "Allowlist fields and template rendering before persistence or transport.",
+    "maximum_encoded_bytes": 65536,
+    "retention": "7 days; recovery references retained with incident",
+    "semantic_constraints": "PASS requires fresh admitted evidence; timestamps/age/source authenticity are semantic checks. Fingerprint/idempotency/authentication N/A: this is an observation, not an incident or send.",
+    "identifier_policy": "Common record IDs: bounded ASCII tokens; UUID episode/boot IDs; SHA-256 fingerprints and idempotency keys only where applicable.",
+    "timestamp_policy": "RFC 3339 UTC Z; monotonic duration and cross-record ordering verified separately."
+  }
+}

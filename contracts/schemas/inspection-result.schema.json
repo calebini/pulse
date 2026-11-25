@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.cortext.invalid/pulse/2.0.0/inspection-result.schema.json",
+  "title": "Read-only inspection response",
+  "type": "object",
+  "properties": {
+    "contract": {
+      "const": "pulse.inspection-result"
+    },
+    "version": {
+      "const": "2.0.0"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+      "maxLength": 27
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "enum": [
+            "monitor",
+            "deadman",
+            "operator",
+            "adapter",
+            "producer"
+          ]
+        },
+        "build_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+        },
+        "config_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 71,
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "OBSERVED",
+            "INFERRED",
+            "SYNTHETIC"
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "build_id",
+        "config_digest",
+        "basis"
+      ],
+      "additionalProperties": false
+    },
+    "operation": {
+      "type": "string",
+      "enum": [
+        "health",
+        "incidents",
+        "outbox",
+        "deadman",
+        "config-validate",
+        "contract-check"
+      ]
+    },
+    "result": {
+      "type": "string",
+      "enum": [
+        "OK",
+        "INVALID",
+        "UNAVAILABLE",
+        "INCOMPATIBLE",
+        "TIMEOUT"
+      ]
+    },
+    "health_state": {
+      "type": "string",
+      "enum": [
+        "UP",
+        "DEGRADED",
+        "DOWN",
+        "RECOVERING"
+      ]
+    },
+    "record_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+      },
+      "minItems": 0,
+      "maxItems": 100
+    },
+    "next_cursor": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "reason_code": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+    },
+    "off_host_monitoring": {
+      "type": "string",
+      "enum": [
+        "DISABLED",
+        "AWAITING_ACK",
+        "ACK_CURRENT",
+        "ACK_OVERDUE"
+      ],
+      "description": "Monitor heartbeat configuration and authenticated ACK freshness at inspection time, independent of monitored service health."
+    }
+  },
+  "required": [
+    "contract",
+    "version",
+    "id",
+    "created_at",
+    "correlation_id",
+    "provenance",
+    "operation",
+    "result",
+    "record_refs",
+    "reason_code"
+  ],
+  "additionalProperties": false,
+  "x-contract": {
+    "stable_id": "MC19",
+    "contract_version": "2.0.0",
+    "schema_version": "2020-12",
+    "producer": "L10 CLI",
+    "consumer": "Authorized local operator",
+    "leaf": "L10",
+    "interfaces": "I12",
+    "compatibility": "MC19 2.0.0 carries observer status on successful health inspection. A reader requires the exact envelope version. Missing data from 1.0.0 cannot establish off-host monitoring status.",
+    "privacy": "Restricted operational; safe projection only; no secrets/private message content.",
+    "redaction": "Allowlist fields and template rendering before persistence or transport.",
+    "maximum_encoded_bytes": 65536,
+    "retention": "not retained unless operator explicitly archives redacted result",
+    "semantic_constraints": "Off_host_monitoring describes monitoring coverage from the Monitor point of view. DISABLED reflects explicit configuration. AWAITING_ACK, ACK_CURRENT and ACK_OVERDUE reflect the enabled sender\u2019s current epoch and authenticated acknowledgment freshness. An ACK is independent of monitored service health and fallback provider qualification. See L01, L08 and I12.",
+    "identifier_policy": "Common record IDs: bounded ASCII tokens; UUID episode/boot IDs; SHA-256 fingerprints and idempotency keys only where applicable.",
+    "timestamp_policy": "RFC 3339 UTC Z; monotonic duration and cross-record ordering verified separately."
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "health"
+          },
+          "result": {
+            "const": "OK"
+          }
+        },
+        "required": [
+          "operation",
+          "result"
+        ]
+      },
+      "then": {
+        "required": [
+          "off_host_monitoring",
+          "health_state"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "off_host_monitoring"
+          ]
+        }
+      }
+    }
+  ]
+}

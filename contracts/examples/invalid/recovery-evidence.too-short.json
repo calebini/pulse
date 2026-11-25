@@ -1,0 +1,32 @@
+{
+  "contract": "pulse.recovery-evidence",
+  "version": "1.0.0",
+  "id": "recovery-evidence:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "episode_id": "00000000-0000-4000-8000-000000000001",
+  "snapshot_refs": [
+    "health:s1",
+    "health:s2",
+    "health:s3"
+  ],
+  "source_cycle_ids": [
+    "cycle:s1",
+    "cycle:s2",
+    "cycle:s3"
+  ],
+  "window_ms": 59000,
+  "successful_samples": 3,
+  "readiness": "READY",
+  "affected_capability": "AVAILABLE",
+  "clock_trusted": true,
+  "verified": true,
+  "started_at": "2026-11-24T20:00:00Z",
+  "completed_at": "2026-11-24T20:01:00Z"
+}

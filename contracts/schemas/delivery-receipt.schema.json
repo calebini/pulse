@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.cortext.invalid/pulse/1.0.0/delivery-receipt.schema.json",
+  "title": "Delivery receipt",
+  "type": "object",
+  "properties": {
+    "contract": {
+      "const": "pulse.delivery-receipt"
+    },
+    "version": {
+      "const": "1.0.0"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+      "maxLength": 27
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "enum": [
+            "monitor",
+            "deadman",
+            "operator",
+            "adapter",
+            "producer"
+          ]
+        },
+        "build_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+        },
+        "config_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 71,
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "OBSERVED",
+            "INFERRED",
+            "SYNTHETIC"
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "build_id",
+        "config_digest",
+        "basis"
+      ],
+      "additionalProperties": false
+    },
+    "attempt_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "notification_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "route_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "ACCEPTED",
+        "CONFIRMED",
+        "SAFE_RETRY",
+        "UNKNOWN",
+        "FAILED"
+      ]
+    },
+    "reason_code": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+    },
+    "provider_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[\\x21-\\x7e]{1,256}$"
+    },
+    "provider_ref_digest": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "safe_retry_proof": {
+      "type": "string",
+      "enum": [
+        "NOT_INVOKED",
+        "NOT_CONNECTED",
+        "QUALIFIED_IDEMPOTENCY"
+      ]
+    },
+    "received_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+      "maxLength": 27
+    }
+  },
+  "required": [
+    "contract",
+    "version",
+    "id",
+    "created_at",
+    "correlation_id",
+    "provenance",
+    "attempt_ref",
+    "notification_key",
+    "route_id",
+    "outcome",
+    "reason_code",
+    "received_at"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "enum": [
+              "ACCEPTED",
+              "CONFIRMED"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "provider_ref",
+          "provider_ref_digest"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "SAFE_RETRY"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "safe_retry_proof"
+        ]
+      }
+    }
+  ],
+  "x-contract": {
+    "stable_id": "MC11",
+    "contract_version": "1.0.0",
+    "schema_version": "2020-12",
+    "producer": "L07/L09 adapter",
+    "consumer": "L06; incident recipients; heartbeat summary",
+    "leaf": "L06",
+    "interfaces": "I08, I11",
+    "compatibility": "Exact supported version; closed fields/enums; changes require explicit profile/version rollout.",
+    "privacy": "Restricted operational; safe projection only; no secrets/private message content.",
+    "redaction": "Allowlist fields and template rendering before persistence or transport.",
+    "maximum_encoded_bytes": 65536,
+    "retention": "90 days after resolution; live records protected",
+    "semantic_constraints": "Provider reference must be meaningful and binding-qualified; CONFIRMED stronger than acceptance. Safe retry proof requires adapter evidence, not just enum assertion. Store only normalized opaque provider ID/digest, no raw provider data.",
+    "identifier_policy": "Common record IDs: bounded ASCII tokens; UUID episode/boot IDs; SHA-256 fingerprints and idempotency keys only where applicable.",
+    "timestamp_policy": "RFC 3339 UTC Z; monotonic duration and cross-record ordering verified separately."
+  }
+}

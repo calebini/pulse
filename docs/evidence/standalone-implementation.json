@@ -1,0 +1,65 @@
+{
+  "revision": "PULSE-DESIGN-20261125-R7",
+  "design_manifest_sha256": "66f7b7a764eef4c942ae952449f89782959548b1a00788249cfe58d26948429f",
+  "basis": "SYNTHETIC",
+  "scope": "Standalone replay, service-wide semantic incidents, heartbeats disabled, in-process fake primary.",
+  "files": {
+    "requirements.txt": "9020dcfbb964b5656c83d2aae97f4b85bfd29417fc3399f8284d48cb9b8da94a",
+    "scripts/pulse": "19c5e5e8721a333462e822bbc5be22d976d728da62bad02ea890aa13f84c30af",
+    "src/pulse_monitor/__init__.py": "55c8070f1360e42372db6e71f9d1ec861fa3446a7f181c3889cd88aa26d850d0",
+    "src/pulse_monitor/artifacts.py": "d678977810b324a0a4a2b42a201b3da364cef7aa45033190d96ae9b5a3a4f038",
+    "src/pulse_monitor/cli.py": "e2908c2ebb88e917aabbdd7b8ebd93c428c88f174e182118abba74b0f7f09406",
+    "src/pulse_monitor/config.py": "a5ff6fc2a65d5f123be75f4da66760d3168bc6fba5d86f2494b95f70e19ed852",
+    "src/pulse_monitor/delivery.py": "052f4f30714d2e94d5194c38e111b73f33512774a22c965ca71d3b7543be9817",
+    "src/pulse_monitor/demo.py": "eace04ffddf2e596b60b7f0d4bf3e119efd74d56ad1fa8323c0648de5f90769a",
+    "src/pulse_monitor/engine.py": "b59d973b7119f14f44b48fe52ade1db62e5b622846ac06e8fff1a0494e74c5ac",
+    "src/pulse_monitor/evaluation.py": "da38e267845186af44a0d80aec65d5e0b34c69fc337f175c57c31904b22ee6aa",
+    "tests/test_config.py": "1e00ace3c46b59847f2fe563208fe8cbdd9b5c1666f930e2b20b6d1314ba0cca",
+    "tests/test_engine.py": "6ea89db8af2dbddc93c12851e192cfb5acb447c13d6018b376876df9117d5b02",
+    "tests/test_evaluation.py": "95e5eea136f8c7b066c8f7b13d2c3818a8aaffe27d8411bd1caaa0c73df1c66c",
+    "tests/test_monitor.py": "939e53ccb904b12c6f413f7085015bfed768e5608d9f40565f9c91d1c755a7a3"
+  },
+  "runtime_checks": [
+    "PYTHONPATH=src python3 -B -m unittest discover -s tests",
+    "python3 -B scripts/pulse demo <new-private-directory>",
+    "python3 -B scripts/pulse inspect health --config <demo-config> --json"
+  ],
+  "workspace_verification": {
+    "system": "Darwin",
+    "python": "3.12.14",
+    "jsonschema": "4.26.0",
+    "unittest_passed": 55,
+    "demo": {
+      "cycles": 14,
+      "fake_attempts": [
+        "OPEN",
+        "RESOLVED"
+      ],
+      "incident_count": 1,
+      "final_state": "RESOLVED",
+      "final_health": "UP",
+      "publication": "PUBLISHED",
+      "off_host_monitoring": "DISABLED",
+      "basis": "SYNTHETIC"
+    }
+  },
+  "authoritative_project_verification": {
+    "system": "Linux",
+    "python": "3.12.3",
+    "jsonschema": "4.10.3",
+    "unittest_passed": 55,
+    "demo": {
+      "cycles": 14,
+      "fake_attempts": [
+        "OPEN",
+        "RESOLVED"
+      ],
+      "incident_count": 1,
+      "final_state": "RESOLVED",
+      "final_health": "UP",
+      "publication": "PUBLISHED",
+      "off_host_monitoring": "DISABLED",
+      "basis": "SYNTHETIC"
+    }
+  }
+}

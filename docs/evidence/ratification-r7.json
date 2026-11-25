@@ -1,0 +1,16 @@
+{
+  "revision": "PULSE-DESIGN-20261125-R7",
+  "manifest": "reviewed-manifest.json",
+  "manifest_sha256": "66f7b7a764eef4c942ae952449f89782959548b1a00788249cfe58d26948429f",
+  "base_revision": "PULSE-DESIGN-20261125-R6",
+  "base_manifest_sha256": "197a994f2a42c4d4af20e44ef95e91ac2e60bb046e5358bbcd78de505c2f30f9",
+  "adopted_source_diff_sha256": "da3f9dac1a78c72bb7ac1a6992df970601a585837dcd927c285a23b23115e6ad",
+  "corrected_review_draft_sha256": "11236709b971fa5cadd9ac4b13b4a891422615dee5ab46a2679c767b88a42d4a",
+  "approval_date": "2026-11-25",
+  "approved_by": "Requesting project operator",
+  "approval_reference": "Explicit project instruction in the Pulse design and implementation chat on 25 November 2026.",
+  "approval_text": "yeah, let’s adopt the corrected proposal, ratify that exact revision, and start implementing standalone Monitor with heartbeats disabled and a fake primary transport. keep Deadman deferred.",
+  "ratified_scope": "Standalone Monitor design in the exact manifest, with heartbeats disabled. Deadman remains deferred.",
+  "implementation_authority": "Begin standalone Monitor implementation and validation with a fake primary transport.",
+  "review_scope": "The R6-based isolated draft reached PHASE_1_STABLE before the successor correction. The corrected proposal was separately verified on a disposable R6 copy and is the revision adopted here."
+}

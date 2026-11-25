@@ -1,0 +1,11 @@
+{
+  "draft_hash": "f18622ce5e0789733e8143d83bfe9e8a71b4d6f2bb11b1a049c9cdf3bcaba060",
+  "feedback": [],
+  "profile": "consistency",
+  "reviewer": {
+    "model": "GPT-6",
+    "name": "Codex",
+    "version": "1.0"
+  },
+  "round_number": 1
+}

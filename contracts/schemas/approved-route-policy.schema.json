@@ -1,0 +1,388 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.cortext.invalid/pulse/2.0.0/approved-route-policy.schema.json",
+  "title": "Approved-route policy",
+  "type": "object",
+  "properties": {
+    "contract": {
+      "const": "pulse.approved-route-policy"
+    },
+    "version": {
+      "const": "2.0.0"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+      "maxLength": 27
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "enum": [
+            "monitor",
+            "deadman",
+            "operator",
+            "adapter",
+            "producer"
+          ]
+        },
+        "build_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+        },
+        "config_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 71,
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "OBSERVED",
+            "INFERRED",
+            "SYNTHETIC"
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "build_id",
+        "config_digest",
+        "basis"
+      ],
+      "additionalProperties": false
+    },
+    "policy_revision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "route_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "audience": {
+            "type": "string",
+            "enum": [
+              "operator",
+              "family",
+              "presentation"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "primary": {
+            "type": "object",
+            "properties": {
+              "profile_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "channel": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "destination_ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "credential_ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "destination_digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "minLength": 71,
+                "maxLength": 71
+              }
+            },
+            "required": [
+              "profile_id",
+              "channel",
+              "destination_ref",
+              "credential_ref",
+              "destination_digest"
+            ],
+            "additionalProperties": false
+          },
+          "fallback": {
+            "type": "object",
+            "properties": {
+              "profile_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "endpoint": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "pattern": "^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/[A-Za-z0-9/_-]*$"
+              },
+              "destination_ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "credential_ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "destination_digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "minLength": 71,
+                "maxLength": 71
+              }
+            },
+            "required": [
+              "profile_id",
+              "endpoint",
+              "destination_ref",
+              "credential_ref",
+              "destination_digest"
+            ],
+            "additionalProperties": false
+          },
+          "allowed_classes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "LOW",
+                "IMPACT",
+                "CRITICAL",
+                "UNCERTAIN",
+                "RECOVERY"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 5,
+            "uniqueItems": true
+          },
+          "approval": {
+            "type": "object",
+            "properties": {
+              "approver": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "reference": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+              },
+              "approved_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+                "maxLength": 27
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+                "maxLength": 27
+              }
+            },
+            "required": [
+              "approver",
+              "reference",
+              "approved_at",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "route_id",
+          "audience",
+          "enabled",
+          "allowed_classes",
+          "approval"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 16
+    },
+    "operator_update_seconds": {
+      "type": "integer",
+      "minimum": 21600,
+      "maximum": 604800
+    },
+    "family_update_seconds": {
+      "type": "integer",
+      "minimum": 86400,
+      "maximum": 604800
+    },
+    "operator_cap_per_10min": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 6
+    },
+    "family_cap_per_10min": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
+    },
+    "unknown_escalate_seconds": {
+      "type": "integer",
+      "minimum": 120,
+      "maximum": 3600
+    },
+    "suppression": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "scope_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "LOW",
+                "IMPACT",
+                "CRITICAL",
+                "UNCERTAIN",
+                "RECOVERY"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 5,
+            "uniqueItems": true
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+            "maxLength": 27
+          },
+          "approval_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          }
+        },
+        "required": [
+          "scope_id",
+          "classes",
+          "expires_at",
+          "approval_ref"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 32
+    },
+    "green_pulse_enabled": {
+      "type": "boolean"
+    },
+    "green_route_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    }
+  },
+  "required": [
+    "contract",
+    "version",
+    "id",
+    "created_at",
+    "correlation_id",
+    "provenance",
+    "policy_revision",
+    "routes",
+    "operator_update_seconds",
+    "family_update_seconds",
+    "operator_cap_per_10min",
+    "family_cap_per_10min",
+    "unknown_escalate_seconds",
+    "suppression",
+    "green_pulse_enabled"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "green_pulse_enabled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "green_route_id"
+        ]
+      }
+    }
+  ],
+  "x-contract": {
+    "stable_id": "MC15",
+    "contract_version": "2.0.0",
+    "schema_version": "2020-12",
+    "producer": "Authorized operator",
+    "consumer": "L05; L10; adapters",
+    "leaf": "L10",
+    "interfaces": "I13",
+    "compatibility": "Exact supported version; closed fields/enums; changes require explicit profile/version rollout.",
+    "privacy": "Restricted operational; safe projection only; no secrets/private message content.",
+    "redaction": "Allowlist fields and template rendering before persistence or transport.",
+    "maximum_encoded_bytes": 65536,
+    "retention": "policy snapshots retained with incidents/attempts",
+    "semantic_constraints": "Examples disable sends and contain no real destinations. Enabled route must have qualified binding for intended path; IDs, approvals, expiry, family LOW exclusion and suppression max lifetime require semantic validation. Hash exact admitted file bytes for policy_digest; no self-hash.",
+    "identifier_policy": "Common record IDs: bounded ASCII tokens; UUID episode/boot IDs; SHA-256 fingerprints and idempotency keys only where applicable.",
+    "timestamp_policy": "RFC 3339 UTC Z; monotonic duration and cross-record ordering verified separately."
+  }
+}

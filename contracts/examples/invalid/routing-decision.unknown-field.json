@@ -1,0 +1,28 @@
+{
+  "contract": "pulse.routing-decision",
+  "version": "1.0.0",
+  "id": "routing-decision:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "episode_id": "00000000-0000-4000-8000-000000000001",
+  "transition_ref": "incident-transition:sample",
+  "policy_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "severity": "CRITICAL",
+  "kind": "OPEN",
+  "selected_routes": [
+    "operator-primary",
+    "family-primary"
+  ],
+  "blocked_routes": [],
+  "suppressed_routes": [],
+  "reason_code": "CRITICAL_ROUTE",
+  "slot": 0,
+  "eligible_at": "2026-11-24T20:00:00Z",
+  "unrecognized_field": true
+}

@@ -1,0 +1,23 @@
+{
+  "contract": "pulse.incident-transition",
+  "version": "1.0.0",
+  "id": "incident-transition:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "episode_id": "00000000-0000-4000-8000-000000000001",
+  "incident_ref": "incident:sample",
+  "revision": 1,
+  "from_state": "FUTURE_STATE",
+  "to_state": "OPEN",
+  "kind": "OPEN",
+  "reason_code": "PRODUCER_DOWN",
+  "evidence_refs": [
+    "health-snapshot:sample"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "contract": "pulse.outbox-record",
+  "version": "1.0.0",
+  "id": "outbox-record:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "episode_id": "00000000-0000-4000-8000-000000000001",
+  "route_id": "family-primary",
+  "policy_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "notification_key": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "payload_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "kind": "FUTURE_STATE",
+  "slot": 0,
+  "audience": "family",
+  "template_id": "family-impact-v1",
+  "message": "Cortext1 reminders may be interrupted. Please check reminders manually. Reference 00000000.",
+  "state": "QUEUED",
+  "attempt_count": 0,
+  "expires_at": "2026-11-24T20:15:00Z"
+}

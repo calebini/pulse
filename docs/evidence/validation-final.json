@@ -1,0 +1,19 @@
+{
+  "result": "PASS",
+  "python": "3.12.14",
+  "jsonschema": "4.26.0",
+  "counts": {
+    "schemas": 20,
+    "valid_accepted": 31,
+    "invalid_rejected": 125,
+    "signing_vectors": 2,
+    "identity_digest_checks": 9,
+    "inventory_semantic_negative_vectors": 8,
+    "inventory_link_checks": 4,
+    "current_status_slot_checks": 3,
+    "markdown_files": 40,
+    "local_links": 546
+  },
+  "failures": [],
+  "scope": "Offline schema/fixture/signing-vector/link/inventory checks only; not runtime conformance or independent review."
+}

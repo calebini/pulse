@@ -1,0 +1,23 @@
+{
+  "contract": "pulse.deadman-observation",
+  "version": "1.0.0",
+  "id": "deadman-observation:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "host_id": "host-example",
+  "state": "FUTURE_STATE",
+  "last_boot_id": "00000000-0000-4000-8000-000000000001",
+  "last_sequence": 1,
+  "last_received_at": "2026-11-24T20:00:00Z",
+  "age_ms": 180000,
+  "armed_at": "2026-11-24T20:00:00Z",
+  "reason_code": "NO_PROGRESS",
+  "continuity_episode_id": "00000000-0000-4000-8000-000000000001",
+  "fallback_transport": "UNKNOWN"
+}

@@ -1,0 +1,33 @@
+{
+  "contract": "pulse.health-snapshot",
+  "version": "1.0.0",
+  "id": "health-snapshot:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "host_id": "host-example",
+  "service_id": "spine",
+  "boot_id": "00000000-0000-4000-8000-000000000001",
+  "evaluation_sequence": 1,
+  "operational": "DOWN",
+  "liveness": "ALIVE",
+  "readiness": "NOT_READY",
+  "quality": "FRESH",
+  "service_delivery": "UNAVAILABLE",
+  "alert_delivery": "UNKNOWN",
+  "probe_refs": [
+    "probe-result:sample"
+  ],
+  "assessment_refs": [
+    "delivery-capability:sample"
+  ],
+  "reason_codes": [
+    "PRODUCER_DOWN"
+  ],
+  "unrecognized_field": true
+}

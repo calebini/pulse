@@ -1,0 +1,23 @@
+{
+  "contract": "pulse.integration-result",
+  "version": "1.0.0",
+  "id": "integration-result:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "integration_id": "daily-agenda",
+  "run_id": "run:sample",
+  "expected_at": "2026-11-24T20:00:00Z",
+  "completed_at": "2026-11-24T20:00:00Z",
+  "semantic_outcome": "SUCCESS",
+  "exit_code": 0,
+  "structured_stdout": "FAILURE",
+  "stderr_class": "WARNING",
+  "delivery_impact": "UNAVAILABLE",
+  "reason_code": "SEMANTIC_FAILURE_MASKED"
+}

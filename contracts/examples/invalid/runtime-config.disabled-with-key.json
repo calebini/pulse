@@ -1,0 +1,67 @@
+{
+  "contract": "pulse.runtime-config",
+  "version": "3.0.0",
+  "id": "runtime-config:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "component": "monitor",
+  "host_id": "host-example",
+  "state_dir": "/var/lib/pulse",
+  "artifact_root": "/var/lib/pulse/artifacts/pulse",
+  "route_policy_path": "/etc/pulse/routes.json",
+  "source_bindings": [
+    {
+      "check_id": "spine.semantic",
+      "profile_id": "spine-tickerd-legacy-1",
+      "source_path": "/var/lib/spine/worker/health.json",
+      "required": true,
+      "source_kind": "FILE"
+    },
+    {
+      "check_id": "spine.process",
+      "profile_id": "systemd-show-1",
+      "source_kind": "SYSTEMD",
+      "unit_name": "spine-worker.service",
+      "required": true
+    },
+    {
+      "check_id": "gateway.ready",
+      "profile_id": "tcp-reachability-1",
+      "source_kind": "TCP",
+      "endpoint": "tcp://127.0.0.1:18789",
+      "required": true
+    },
+    {
+      "check_id": "host.clock",
+      "profile_id": "kernel-clock-1",
+      "source_kind": "KERNEL",
+      "required": true
+    }
+  ],
+  "poll_interval_ms": 5000,
+  "probe_timeout_ms": 2000,
+  "cycle_deadline_ms": 4000,
+  "recovery_window_ms": 60000,
+  "max_attempts": 3,
+  "heartbeat": {
+    "enabled": false
+  },
+  "credential_ref": "fixture-key-v1",
+  "service_routes": [
+    {
+      "service_id": "spine",
+      "route_id": "reminders-primary",
+      "stage_sources": {
+        "scheduling": "spine.semantic",
+        "dispatch": null,
+        "provider": null
+      }
+    }
+  ]
+}

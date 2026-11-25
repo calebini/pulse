@@ -1,0 +1,257 @@
+"""Run standalone Monitor with heartbeats disabled and a fake primary transport."""
+import argparse
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import signal
+import sqlite3
+import sys
+from threading import Event
+from time import monotonic
+import uuid
+
+from . import artifacts
+from .config import ConfigError, load_config, load_policy, read_json_file, validate_contract
+from .delivery import FakePrimaryTransport
+from .engine import Engine
+from .evaluation import evaluate_cycle, ObservationClock
+from .probes import HostProbes
+
+
+def _frames(path, config):
+    frames = read_json_file(path, max_bytes=8 * 1024 * 1024, private=True)
+    if not isinstance(frames, list) or not 1 <= len(frames) <= 1024:
+        raise ConfigError("INVALID_REPLAY_LENGTH")
+    admitted = []
+    checks = {binding["check_id"] for binding in config["source_bindings"]}
+    for frame in frames:
+        if not isinstance(frame, dict) or set(frame) != {"at", "offset_ms", "observations"}:
+            raise ConfigError("INVALID_REPLAY_FRAME")
+        at, offset, obs = frame["at"], frame["offset_ms"], frame["observations"]
+        if (not isinstance(at, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z", at) or type(offset) is not int
+                or not 0 <= offset <= 2**53 or not isinstance(obs, dict) or obs.keys() - checks):
+            raise ConfigError("INVALID_REPLAY_FRAME")
+        try:
+            moment = datetime.fromisoformat(at[:-1] + "+00:00")
+        except (ValueError, OverflowError) as exc:
+            raise ConfigError("INVALID_REPLAY_CLOCK") from exc
+        if admitted and offset <= admitted[-1][1]:
+            raise ConfigError("REPLAY_TIME_REGRESSION")
+        admitted.append((moment, offset, obs))
+    return admitted
+
+
+def _policy(config, *, observed=False):
+    policy = load_policy(config["route_policy_path"])
+    if any(r["enabled"] and r.get("primary") and r["primary"]["profile_id"] != "fake-primary-v1"
+           for r in policy["routes"]):
+        raise ConfigError("FAKE_PRIMARY_REQUIRED" if observed else "UNSUPPORTED_REPLAY_TRANSPORT")
+    return policy
+
+
+def reconcile(engine, config):
+    for item in engine.pending_publications():
+        try:
+            artifacts.publish(config, item)
+        except (OSError, ConfigError):
+            return "UNAVAILABLE"
+        snapshot = item["snapshot"]
+        engine.mark_published(snapshot["boot_id"], snapshot["evaluation_sequence"])
+    return "PUBLISHED"
+
+
+def _commit_cycle(engine, config, policy, observations, *, boot, clock, moment, offset,
+                  observed=False, missed_cycles=0):
+    evaluation = evaluate_cycle(config, policy, observations, now=moment, boot_id=boot,
+                                sequence=engine.next_sequence(boot), config_digest=config.digest,
+                                clock=clock, offset_ms=offset, observed=observed, missed_cycles=missed_cycles)
+    incident = engine.observe(config=config, policy=policy, snapshot=evaluation.snapshot,
+                              assessments=evaluation.assessments, probes=evaluation.results,
+                              progress=evaluation.progress, required_sources=evaluation.required_sources,
+                              binding_digest=evaluation.binding_digest, now=moment, monotonic=offset / 1000,
+                              boot_id=boot)
+    return evaluation, incident, reconcile(engine, config)
+
+
+def replay(config_path, input_path, *, bootstrap=False, transport=None):
+    config = load_config(config_path)
+    _policy(config)
+    frames = _frames(input_path, config)
+    boot = str(uuid.uuid4())
+    clock = ObservationClock()
+    transport = FakePrimaryTransport() if transport is None else transport
+    with artifacts.writer(config, bootstrap=bootstrap) as db, Engine(db, initialize=bootstrap) as engine:
+        reconcile(engine, config)
+        for moment, offset, observations in frames:
+            policy = _policy(config)
+            ev, _, publication = _commit_cycle(engine, config, policy, observations, boot=boot,
+                                                clock=clock, moment=moment, offset=offset)
+            if "CLOCK_UNTRUSTED" not in ev.snapshot["reason_codes"]:
+                engine.dispatch(policy=_policy(config), now=moment, transport=transport,
+                                max_attempts=config["max_attempts"])
+        incidents = engine.incidents()
+        return {"cycles": len(frames), "basis": "SYNTHETIC", "off_host_monitoring": "DISABLED",
+                "publication": publication, "primary_transport": "FAKE", "fake_attempts": [claim.kind for claim in transport.calls],
+                "incidents": [{"episode_id": i["episode_id"], "revision": i["revision"], "state": i["state"]}
+                              for i in incidents]}
+
+
+@contextmanager
+def _stop_on_signals():
+    stop = Event()
+    signals = (signal.SIGINT, signal.SIGTERM)
+    previous = {sig: signal.signal(sig, lambda *_: stop.set()) for sig in signals}
+    try:
+        yield stop
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def foreground(config_path, *, bootstrap, stop, report, cycle_limit=None, probes=None, transport=None):
+    config = load_config(config_path)
+    policy = _policy(config, observed=True)
+    probes = HostProbes() if probes is None else probes
+    transport = FakePrimaryTransport() if transport is None else transport
+    boot = str(uuid.uuid4())
+    clock = ObservationClock(allow_initial_sync=False)
+    interval = config["poll_interval_ms"] / 1000
+    cycles = missed = 0
+    with closing(probes), artifacts.writer(config, bootstrap=bootstrap, mode="foreground") as db, \
+            Engine(db, initialize=bootstrap) as engine:
+        publication = reconcile(engine, config)
+        start = scheduled = monotonic()
+        while cycle_limit is None or cycles < cycle_limit:
+            if stop.wait(max(0, scheduled - monotonic())):
+                break
+            observations = probes.collect(config, stop)
+            if observations is None:
+                break
+            moment, sampled_at = datetime.now(timezone.utc), monotonic()
+            offset = round((sampled_at - start) * 1000)
+            try:
+                current_policy = policy = _policy(config, observed=True)
+            except ConfigError:
+                # Continue observing with the last admitted policy. An invalid
+                # current policy cannot authorize a dispatch.
+                current_policy = None
+            ev, incident, publication = _commit_cycle(
+                engine, config, policy, observations, boot=boot, clock=clock, moment=moment,
+                offset=offset, observed=True, missed_cycles=missed)
+            if not stop.is_set() and current_policy is not None and "CLOCK_UNTRUSTED" not in ev.snapshot["reason_codes"]:
+                try:
+                    current_policy = _policy(config, observed=True)
+                except ConfigError:
+                    current_policy = None
+                dispatch_time = datetime.now(timezone.utc)
+                drift = (dispatch_time - moment).total_seconds() - (monotonic() - sampled_at)
+                if current_policy is not None and not stop.is_set() and dispatch_time >= moment and abs(drift) <= 2:
+                    engine.dispatch(policy=current_policy, now=dispatch_time, transport=transport,
+                                    max_attempts=config["max_attempts"], stopping=stop.is_set)
+            report({"sequence": ev.snapshot["evaluation_sequence"], "basis": "OBSERVED",
+                    "health": incident["operational"] if incident else ev.snapshot["operational"],
+                    "liveness": ev.snapshot["liveness"], "readiness": ev.snapshot["readiness"],
+                    "service_delivery": ev.snapshot["service_delivery"], "missed_cycles": missed,
+                    "off_host_monitoring": "DISABLED", "primary_transport": "FAKE",
+                    "publication": publication, "policy": "ADMITTED" if current_policy else "UNAVAILABLE",
+                    "fake_attempts": [claim.kind for claim in transport.calls],
+                    "probes": [{k: p[k] for k in ("check_id", "outcome", "reason_code", "quality", "duration_ms")}
+                               for p in ev.results]})
+            transport.calls.clear()
+            cycles += 1
+            scheduled += interval
+            now = monotonic()
+            missed = int((now - scheduled) // interval) + 1 if now >= scheduled else 0
+            scheduled += missed * interval
+        return 3 if publication == "UNAVAILABLE" else 0
+
+
+def _inspection(config, operation, *, record=None, error=None):
+    ref = "inspection:" + str(uuid.uuid4())
+    result = {"contract": "pulse.inspection-result", "version": "2.0.0", "id": ref, "correlation_id": ref,
+              "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+              "operation": operation, "provenance": {"component": "monitor", "build_id": "standalone-monitor-replay-v1",
+              "config_digest": config.digest, "basis": "SYNTHETIC"}, "result": "UNAVAILABLE" if error else "OK",
+              "reason_code": error or "CONFIG_VALID", "record_refs": []}
+    if record:
+        health = record["health"]
+        result["provenance"] = health["provenance"]
+        reason = ("LAST_SYNTHETIC_EVALUATION" if health["provenance"]["basis"] == "SYNTHETIC"
+                  else "LAST_OBSERVED_EVALUATION")
+        result.update(health_state=health["operational"], off_host_monitoring="DISABLED",
+                      reason_code=reason, record_refs=[health["id"]],
+                      correlation_id=health["correlation_id"])
+    if error == "UNSUPPORTED_STATE_VERSION":
+        result["result"] = "INCOMPATIBLE"
+    validate_contract(result, "inspection-result")
+    return result
+
+
+def inspect_health(config):
+    try:
+        record = artifacts.latest(config)
+        if (record["host_id"] != config["host_id"]
+                or record["health"]["service_id"] != config["service_routes"][0]["service_id"]
+                or record["provenance"]["config_digest"] != config.digest):
+            raise ConfigError("ARCHIVE_IDENTITY_MISMATCH")
+    except (OSError, ConfigError, sqlite3.Error, json.JSONDecodeError) as exc:
+        return _inspection(config, "health", error=str(exc) if isinstance(exc, ConfigError) else "ARCHIVE_UNAVAILABLE")
+    return _inspection(config, "health", record=record)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="pulse", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("replay", help="process synthetic evidence with the local fake primary")
+    run.add_argument("--config", required=True, type=Path)
+    run.add_argument("--input", required=True, type=Path)
+    run.add_argument("--bootstrap", action="store_true", help="initialize a brand new private replay store")
+    poll = commands.add_parser("run", help="poll the host in the foreground with the local fake primary")
+    poll.add_argument("--config", required=True, type=Path)
+    poll.add_argument("--bootstrap", action="store_true", help="initialize a brand new private foreground store")
+    poll.add_argument("--cycles", type=int, help="stop after this many completed cycles")
+    demo = commands.add_parser("demo", help="create and run the two-route synthetic outage scenario")
+    demo.add_argument("directory", type=Path)
+    validate = commands.add_parser("config").add_subparsers(dest="command_action", required=True).add_parser("validate")
+    validate.add_argument("--file", required=True, type=Path)
+    inspect = commands.add_parser("inspect").add_subparsers(dest="command_action", required=True).add_parser("health")
+    inspect.add_argument("--config", required=True, type=Path)
+    inspect.add_argument("--json", action="store_true", help="emit the MC19 inspection result (default)")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "demo":
+            from .demo import prepare
+            cfg, frames = prepare(args.directory)
+            result = replay(cfg, frames, bootstrap=True)
+        elif args.command == "replay":
+            result = replay(args.config, args.input, bootstrap=args.bootstrap)
+        elif args.command == "run":
+            if args.cycles is not None and args.cycles < 1:
+                raise ConfigError("INVALID_CYCLE_LIMIT")
+            with _stop_on_signals() as stop:
+                return foreground(args.config, bootstrap=args.bootstrap, stop=stop, cycle_limit=args.cycles,
+                                  report=lambda cycle: print(json.dumps(cycle), flush=True))
+        elif args.command == "inspect":
+            result = inspect_health(load_config(args.config))
+        else:
+            config = load_config(args.file)
+            _policy(config)
+            result = _inspection(config, "config-validate")
+    except ConfigError as exc:
+        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        if str(exc) == "WRITER_ALREADY_ACTIVE":
+            return 4
+        return 3 if str(exc) in {"STORE_MISSING", "STORE_EMPTY", "STORE_IDENTITY_MISMATCH", "UNSAFE_STORE_FILE"} else 2
+    except ValueError as exc:
+        code = "INCOMPATIBLE" if str(exc) in {"UNSUPPORTED_STATE_VERSION", "UNRECOGNIZED_STATE"} else "INVALID_EVALUATION"
+        print(json.dumps({"error": code}), file=sys.stderr)
+        return 4 if code == "INCOMPATIBLE" else 2
+    except (OSError, sqlite3.Error, RuntimeError) as exc:
+        print(json.dumps({"error": "STORE_UNAVAILABLE", "cause": type(exc).__name__}), file=sys.stderr)
+        return 3
+    print(json.dumps(result, indent=2))
+    if result.get("result") == "INCOMPATIBLE":
+        return 4
+    return 3 if "UNAVAILABLE" in (result.get("result"), result.get("publication")) else 0

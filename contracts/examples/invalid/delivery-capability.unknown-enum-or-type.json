@@ -1,0 +1,31 @@
+{
+  "contract": "pulse.delivery-capability",
+  "version": "1.0.0",
+  "id": "delivery-capability:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "subject": "FUTURE_STATE",
+  "host_id": "host-example",
+  "service_id": "spine",
+  "capability": "UNAVAILABLE",
+  "assessed_at": "2026-11-24T20:00:00Z",
+  "routes": [
+    {
+      "route_id": "operator-primary",
+      "capability": "UNAVAILABLE",
+      "reason_code": "SCHEDULER_DOWN",
+      "evidence_refs": [
+        "probe-result:sample"
+      ]
+    }
+  ],
+  "evidence_refs": [
+    "probe-result:sample"
+  ]
+}

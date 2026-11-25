@@ -1,0 +1,732 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.cortext.invalid/pulse/3.0.0/runtime-config.schema.json",
+  "title": "Runtime configuration",
+  "type": "object",
+  "properties": {
+    "contract": {
+      "const": "pulse.runtime-config"
+    },
+    "version": {
+      "const": "3.0.0"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+      "maxLength": 27
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "enum": [
+            "monitor",
+            "deadman",
+            "operator",
+            "adapter",
+            "producer"
+          ]
+        },
+        "build_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+        },
+        "config_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 71,
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "basis": {
+          "type": "string",
+          "enum": [
+            "OBSERVED",
+            "INFERRED",
+            "SYNTHETIC"
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "build_id",
+        "config_digest",
+        "basis"
+      ],
+      "additionalProperties": false
+    },
+    "component": {
+      "type": "string",
+      "enum": [
+        "monitor",
+        "deadman"
+      ]
+    },
+    "host_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "state_dir": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^/[A-Za-z0-9_./-]+$"
+    },
+    "artifact_root": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^/[A-Za-z0-9_./-]+$"
+    },
+    "route_policy_path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^/[A-Za-z0-9_./-]+$"
+    },
+    "source_bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "profile_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "source_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^/[A-Za-z0-9_./-]+$"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "expected_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+            "maxLength": 27
+          },
+          "grace_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400
+          },
+          "source_kind": {
+            "enum": [
+              "FILE",
+              "SYSTEMD",
+              "TCP",
+              "KERNEL",
+              "INTERNAL"
+            ]
+          },
+          "unit_name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.@-]*\\.service$",
+            "maxLength": 128
+          },
+          "endpoint": {
+            "type": "string",
+            "pattern": "^tcp://(?:127\\.0\\.0\\.1|localhost):[0-9]{1,5}$",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "check_id",
+          "profile_id",
+          "required",
+          "source_kind"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "source_kind": {
+                  "const": "FILE"
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "unit_name"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "endpoint"
+                    ]
+                  }
+                ]
+              },
+              "required": [
+                "source_path"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "source_kind": {
+                  "const": "SYSTEMD"
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "source_path"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "endpoint"
+                    ]
+                  }
+                ]
+              },
+              "required": [
+                "unit_name"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "source_kind": {
+                  "const": "TCP"
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "source_path"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "unit_name"
+                    ]
+                  }
+                ]
+              },
+              "required": [
+                "endpoint"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "source_kind": {
+                  "const": "KERNEL"
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "source_path"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "unit_name"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "endpoint"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "source_kind": {
+                  "const": "INTERNAL"
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "source_path"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "unit_name"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "endpoint"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 32
+    },
+    "poll_interval_ms": {
+      "type": "integer",
+      "minimum": 1000,
+      "maximum": 60000
+    },
+    "probe_timeout_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000
+    },
+    "cycle_deadline_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 30000
+    },
+    "heartbeat_interval_ms": {
+      "type": "integer",
+      "minimum": 5000,
+      "maximum": 60000
+    },
+    "suspect_after_ms": {
+      "type": "integer",
+      "minimum": 30000,
+      "maximum": 600000
+    },
+    "missing_after_ms": {
+      "type": "integer",
+      "minimum": 60000,
+      "maximum": 900000
+    },
+    "fallback_after_ms": {
+      "type": "integer",
+      "minimum": 120000,
+      "maximum": 900000
+    },
+    "recovery_window_ms": {
+      "type": "integer",
+      "minimum": 60000,
+      "maximum": 900000
+    },
+    "max_attempts": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
+    },
+    "receiver_url": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/v1/heartbeats$"
+    },
+    "credential_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+    },
+    "listen_address": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "enrolled_hosts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "host_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "armed_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+            "maxLength": 27
+          },
+          "key_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+            },
+            "minItems": 1,
+            "maxItems": 2,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "host_id",
+          "armed_at",
+          "key_ids"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 32,
+      "uniqueItems": true
+    },
+    "arm_after_ms": {
+      "type": "integer",
+      "minimum": 180000,
+      "maximum": 900000
+    },
+    "supported_versions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "1.0.0"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 1,
+      "uniqueItems": true,
+      "description": "Admitted heartbeat protocol versions for Monitor sender or Deadman receiver."
+    },
+    "heartbeat": {
+      "description": "Monitor mode selector. The operator explicitly enables the sender or selects standalone operation.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "service_routes": {
+      "description": "Operator inventory of service delivery routes in scope for this Monitor. Each stage names a required source binding by check_id or is null when no instrumentation is available.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "route_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+          },
+          "stage_sources": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scheduling",
+              "dispatch",
+              "provider"
+            ],
+            "properties": {
+              "scheduling": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "dispatch": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "provider": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[a-z][a-z0-9._:-]{0,127}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "service_id",
+          "route_id",
+          "stage_sources"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "contract",
+    "version",
+    "id",
+    "created_at",
+    "correlation_id",
+    "provenance",
+    "component",
+    "host_id",
+    "state_dir",
+    "route_policy_path",
+    "poll_interval_ms",
+    "recovery_window_ms",
+    "max_attempts"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "component": {
+            "const": "monitor"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "artifact_root",
+          "source_bindings",
+          "probe_timeout_ms",
+          "cycle_deadline_ms",
+          "heartbeat",
+          "service_routes"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "listen_address"
+              ]
+            },
+            {
+              "required": [
+                "enrolled_hosts"
+              ]
+            },
+            {
+              "required": [
+                "arm_after_ms"
+              ]
+            }
+          ]
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "heartbeat": {
+                  "properties": {
+                    "enabled": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "enabled"
+                  ]
+                }
+              },
+              "required": [
+                "heartbeat"
+              ]
+            },
+            "then": {
+              "required": [
+                "receiver_url",
+                "credential_ref",
+                "heartbeat_interval_ms",
+                "suspect_after_ms",
+                "missing_after_ms",
+                "fallback_after_ms",
+                "supported_versions"
+              ]
+            },
+            "else": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "receiver_url"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "credential_ref"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "heartbeat_interval_ms"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "suspect_after_ms"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "missing_after_ms"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "fallback_after_ms"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "supported_versions"
+                    ]
+                  }
+                ]
+              },
+              "properties": {
+                "source_bindings": {
+                  "not": {
+                    "contains": {
+                      "type": "object",
+                      "properties": {
+                        "check_id": {
+                          "const": "deadman.ack"
+                        }
+                      },
+                      "required": [
+                        "check_id"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "component": {
+            "const": "deadman"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "listen_address",
+          "enrolled_hosts",
+          "arm_after_ms",
+          "credential_ref",
+          "heartbeat_interval_ms",
+          "suspect_after_ms",
+          "missing_after_ms",
+          "fallback_after_ms",
+          "supported_versions"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "heartbeat"
+              ]
+            },
+            {
+              "required": [
+                "service_routes"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "x-contract": {
+    "stable_id": "MC14",
+    "contract_version": "3.0.0",
+    "schema_version": "2020-12",
+    "producer": "Authorized operator",
+    "consumer": "L10 loader; Monitor or Deadman",
+    "leaf": "L10",
+    "interfaces": "I13",
+    "compatibility": "MC14 3.0.0 requires an explicit inventory of monitored service delivery routes for each Monitor. Operators must migrate 2.0.0 Monitor configurations with their expected service routes and source mappings. Deadman retains its receiver fields and reissues its envelope. MC15 policy, MC19 inspection, MC05 heartbeat and MC16 acknowledgement keep their existing contract versions.",
+    "privacy": "Restricted operational; safe projection only; no secrets/private message content.",
+    "redaction": "Allowlist fields and template rendering before persistence or transport.",
+    "maximum_encoded_bytes": 65536,
+    "retention": "current + retained policy/attempt references",
+    "semantic_constraints": "L10 validates timing order for each active role, path isolation, source admission and binding permissions. Standalone Monitor skips heartbeat secret lookup, receiver/network initialization, progress/ACK timers and deadman.ack probes. Monitor startup, local probes, incident processing and allowlisted primary delivery proceed. Credentials for approved primary delivery belong to route bindings. Configuration examples use synthetic credentials by reference. Check ID, route identity, source references and qualified evidence scope are checked after shape admission. Null marks an uninstrumented stage. Every configured route remains in the assessment. MC15 approval policy and delivery receipts cannot determine service inventory or substitute for service-route evidence.",
+    "identifier_policy": "Common record IDs: bounded ASCII tokens; UUID episode/boot IDs; SHA-256 fingerprints and idempotency keys only where applicable.",
+    "timestamp_policy": "RFC 3339 UTC Z; monotonic duration and cross-record ordering verified separately."
+  }
+}

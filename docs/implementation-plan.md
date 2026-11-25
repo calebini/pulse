@@ -1,0 +1,79 @@
+# Pulse implementation plan
+
+**Done.** Standalone Monitor can follow a synthetic outage through recovery, persist the incident across a restart, and send opening and resolution notices to a fake primary transport. All 55 tests passed on macOS and Linux. The implementation evidence below records those results.
+
+**Next.** Connect the configured service-route evidence sources to the foreground loop and support configuration reload between cycles. Keep heartbeats disabled and use the fake primary throughout this milestone.
+
+## Steps to a Monitor that polls the host
+
+1. **Done. Build the polling loop and the first read-only probes.** The foreground command uses Spine’s public health file, worker process properties and the kernel clock. Tests observed `DOWN` while the worker remained alive, `UNKNOWN` readiness for a stale or missing file, and a timed-out process probe followed by a successful next poll. The controlled outage produced one fake opening notice. [Foreground verification](evidence/foreground-step1.json) · [Run Monitor](standalone-monitor.md#poll-the-host-in-the-foreground)
+2. **Read evidence for every configured service route.** Connect the sources named in the versioned configuration. Verify that when one of two required routes stops reporting, the other route’s success cannot clear the incident. Exercise configuration reload between cycles, including a rejected edit that leaves the last valid configuration active.
+3. **Prove the full path with a controlled outage.** Drive the polling loop against a test service, observe one opening notice, and restart Monitor while the incident is open. Restore the service and both routes. Expect the same incident ID, no duplicate opening notice, and one fake resolution after at least three progressing observations spanning 60 seconds from the first healthy sample. A failed required observation interrupts recovery.
+
+**After the polling milestone.** Complete the remaining incident classes, inspection commands, periodic updates, retention and storage-pressure handling. Before live delivery, qualify the OpenClaw sender and approved destinations. Before release, record conformance and operator usefulness results. Production integration and deployment require separate approval.
+
+**Deferred.** Deadman and off-host heartbeats belong to a later deployment with an independent host and transport. A future incident handoff could let Anchor initiate a system-specific recovery playbook. The standalone milestone covers detection, notification and verification of recovery.
+
+## Design scope and evidence
+
+Deliver Pulse Monitor first with heartbeats explicitly disabled. Monitor evaluates incidents, publishes local evidence and sends approved alerts through its primary transport. If the host or Monitor stops, an independent observer is needed to detect the silence. If the gateway fails, local evidence can remain available while an alert cannot reach its recipient. Deadman and its independent transport are deferred. [Deployment decision](../specs/decisions/0005-monitor-first.md)
+
+The project operator ratified **PULSE-DESIGN-20261125-R7** on 25 November 2026 for standalone Monitor. The operator authorized implementation with heartbeats disabled and a fake primary transport. The [ratification record](evidence/ratification-r7.json) binds that approval to the exact manifest and corrected proposal. Separate approval is required for production integration or deployment.
+
+| Design stage | Artifacts and acceptance |
+|---|---|
+| Architecture | The [High-Level Design](../specs/HLD.md) defines the failure domains, standalone coverage and later paired deployment. |
+| Leaf specifications | The [leaf index](../specs/leaves/INDEX.md) identifies Monitor behavior, startup and reload semantics and the deferred heartbeat and Deadman behavior. |
+| Machine contracts | The [contract index](../contracts/INDEX.md) defines configuration (MC14), approved routes (MC15) and health inspection (MC19). |
+| Interfaces | The [interface index](../specs/interfaces/INDEX.md) defines configuration admission, inspection, heartbeat states and process lifecycle. |
+| Conformance and traceability | [C25](../specs/conformance/requirements.md#c25) and [R25](../specs/TRACEABILITY.md) cover standalone startup, absence of heartbeat side effects, mode changes and accurate reporting of independent coverage. |
+
+## Current revision and verification
+
+The [ratified R7 manifest](evidence/reviewed-manifest.json) identifies 214 design and verification files. Its SHA-256 is `66f7b7a764eef4c942ae952449f89782959548b1a00788249cfe58d26948429f`. R7 adopts the five-file corrected proposal verbatim. It requires coordinated producer progress for recovery, reconciles eligible late primary receipts, and fences stale resolutions at enqueue and claim whenever a newer episode exists for the same fingerprint.
+
+On 25 November 2026 two design decisions were accepted for standalone Monitor. [D06](../specs/decisions/0006-required-service-routes.md) places the expected service routes and their evidence bindings in MC14 configuration. [D07](../specs/decisions/0007-single-current-status.md) limits the optional current-status notice to one per episode and logical route. R6 incorporated both, and the operator subsequently ratified R7 for standalone Monitor.
+
+The [two-route classification case](../specs/conformance/requirements.md#c05) exercises a silent expected route. The [handoff case](../specs/conformance/requirements.md#c12) exercises a second destination change, including restart and cancellation. The replay tests now exercise these behaviors. The offline verifier checks the contracts and synthetic examples.
+
+R5 adopted the approved three-file patch (SHA-256 `98565e982f8d73046c3e303ece775f26e3eee74933e58a52fd25267f3a68cb10`). For standalone Monitor, a resolution requires evidence that the exact, currently authorized destination previously received the incident notice. A same-episode relapse cancels a pending resolution. An attempt claimed before relapse can finish late and update delivery history. [Incident lifecycle](../specs/leaves/incidents.md) · [Outbox](../specs/leaves/outbox.md) · [C11 acceptance cases](../specs/conformance/requirements.md#c11)
+
+R4 introduced operational roles for destinations and approvals. Approved-route policy MC15 advances to **2.0.0** because two required fields now use the operator role, `operator_update_seconds` and `operator_cap_per_10min`. The [configuration loader interface](../specs/interfaces/operations.md#i13) advances to 3.0.0. A policy reissue preserves existing route IDs, notification history and consumed limits. The audience limits and approval requirements still apply. The schema, positive and negative fixtures, and dependent identity and signing examples use the revised vocabulary.
+
+| Scope | Check and evidence |
+|---|---|
+| Offline checks at R7 (C01, C24 and C25) | The [validation report](evidence/validation-final.json) records the schema, fixture, identity, signing-vector, link and inventory checks performed against this revision. |
+| Monitor behavior | The replay exercises disabled-mode admission and synthetic incidents. Foreground polling now collects Spine file, process and clock evidence. The service-route file adapters and atomic runtime-config reload remain open. First-ACK behavior belongs to the deferred paired profile. |
+| Integration and usefulness | Qualify the primary transport and authorized destinations, then perform the applicable [conformance checks](../specs/conformance/requirements.md) and [usefulness trials](../specs/conformance/usefulness.md). Cross-host testing and fallback-provider qualification belong to the paired deployment. |
+
+## First standalone implementation
+
+The [replay instructions](standalone-monitor.md) run the service-wide semantic incident path through the checkout's [CLI](../scripts/pulse). A synthetic outage on two required routes produces one episode. The fake primary accepts an opening notice and, after coordinated producer progress over a full recovery window, a resolution. Restart preserves recipient history and notification identity. Archive failure leaves committed incident processing available and queues the affected generations for publication. Read-only health inspection reports the last synthetic evaluation and disabled off-host coverage.
+
+| Ratified behavior exercised | Implementation evidence |
+|---|---|
+| MC14/MC15 admission and C25 standalone operation | [Configuration tests](../tests/test_config.py) and [CLI tests](../tests/test_monitor.py) cover rejected heartbeat fields, Deadman configurations, real primary profiles and a full offline run with socket, DNS and subprocess use prohibited. |
+| C05 service-route denominator and evidence quality | [Evaluator tests](../tests/test_evaluation.py) exercise missing routes, qualification, source-time validity and clock discontinuities. |
+| C08–C12 recovery and primary delivery | [Engine tests](../tests/test_engine.py) exercise transactional rollback, recovery across all affected bindings, retained budgets, one current-status slot, late receipts and stale-resolution fencing at enqueue and claim. |
+| Local publication and recovery | [CLI tests](../tests/test_monitor.py) exercise singleton exclusion, immutable MC04 replay, missing state, archive failures, digest verification and MC19 health inspection. |
+
+The [implementation verification record](evidence/standalone-implementation.json) identifies the exact source and test files exercised on both platforms.
+
+## Whetstone assessments on 24 November 2026
+
+Both assessments used the reviewer-only `audit-change` command with the **consistency** lens, Whetstone 0.1.0 (commit `6e19fe3e72dedda50a372781a43c08e5d7e7480a`) and the Codex `gpt-6-astra` reviewer. Each received 198 input files, including 146 positive and negative fixture files. The verdicts apply to the input hashes for the stated pass. A subsequent Phase 1 vertical reviewed an isolated set of standalone Monitor excerpts from R4.
+
+| Revision and scope | Outcome |
+|---|---|
+| R2, consistency of the Monitor-first change across the family. [Inputs](evidence/whetstone/family-audit-001/input-sha256.json) · [Report](evidence/whetstone/family-audit-001/change_audit_report.json) | `needs_revision`, with two major findings. The [feedback](evidence/whetstone/family-audit-001/change_audit_feedback.json) identifies conflicting rules for retry identity and repeated resolution after relapse. |
+| R3, recheck of those corrections against the full family. [Inputs](evidence/whetstone/family-audit-002/input-sha256.json) · [Report](evidence/whetstone/family-audit-002/change_audit_report.json) | `pass`, with zero findings in the scoped recheck. The [R3 design manifest](evidence/whetstone/family-audit-002/package-manifest-r3.json) identifies that revision. |
+
+R3 preserves the logical notification key and payload digest across safe retries. Each attempt binds its own complete request digest. A verified resolution after a relapse uses its own durable transition revision, while replaying a resolution reuses the existing notification key. Independent review records retain the original brief, findings and input hashes. The project no longer distributes the earlier input archives.
+
+### Standalone Monitor Phase 1 vertical
+
+Structural integrity, determinism and operability each reported zero findings in the final review of the isolated candidate (`b5d97db08ef0c5a2ef6e9922901a0cdb9374fc7d12983f0c3e1025e0c49a5e3a`). Whetstone recorded `PHASE_1_STABLE` for that candidate. R5 adopts the smaller patch selected for adoption and has offline validation only. Its new C11 scenarios require a future implementation to exercise.
+
+The review raised questions about completeness of service-route evidence and repeated destination changes. The R6 decisions above settle both for the first delivery. R6 has undergone offline validation. The Whetstone result applies to the isolated draft identified above.
+
+[Source observations](evidence/orientation.md) · [Artifact catalog](evidence/artifact-catalog.md)

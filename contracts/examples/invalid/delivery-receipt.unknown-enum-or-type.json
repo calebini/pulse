@@ -1,0 +1,19 @@
+{
+  "contract": "pulse.delivery-receipt",
+  "version": "1.0.0",
+  "id": "delivery-receipt:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "attempt_ref": "delivery-attempt:sample",
+  "notification_key": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "route_id": "family-primary",
+  "outcome": "FUTURE_STATE",
+  "reason_code": "ACK_TIMEOUT",
+  "received_at": "2026-11-24T20:00:10Z"
+}

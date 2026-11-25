@@ -1,0 +1,37 @@
+{
+  "contract": "pulse.heartbeat",
+  "version": "1.0.0",
+  "id": "heartbeat:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "host_id": "host-example",
+  "boot_id": "00000000-0000-4000-8000-000000000001",
+  "sequence": 1,
+  "evaluation_sequence": 1,
+  "observed_at": "2026-11-24T20:00:00Z",
+  "operational": "DOWN",
+  "service_delivery": "UNAVAILABLE",
+  "alert_delivery": "UNKNOWN",
+  "artifact_state": "PUBLISHED",
+  "artifact_digest": "sha256:7c81f10680468d4c9107f562dc7b07cdcc67d07c04a959f6cb814e3cc25a2b27",
+  "active_summaries": [
+    {
+      "episode_id": "00000000-0000-4000-8000-000000000001",
+      "fingerprint": "sha256:25162b925a45951040db305ed19461ee51193a4b91c8ced9126f06de620da506",
+      "severity": "CRITICAL",
+      "origin_key": "sha256:ee81559e18a1ce3c32b739133a2ab0a582d8ab6b168b48dc7087b5abb8650f97",
+      "route_id": "family-primary",
+      "primary_outcome": "UNKNOWN"
+    }
+  ],
+  "semantic_recoveries": [],
+  "summary_truncated": false,
+  "key_id": "fixture-key-v1",
+  "mac": "45b79040a21ec4e6e856b80f4a06e243bbc273437514c69fd3ff22ebf440dad0"
+}

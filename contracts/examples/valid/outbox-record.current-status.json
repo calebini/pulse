@@ -1,0 +1,26 @@
+{
+  "contract": "pulse.outbox-record",
+  "version": "1.0.0",
+  "id": "outbox-record:current-status",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "episode_id": "00000000-0000-4000-8000-000000000001",
+  "route_id": "family-primary",
+  "policy_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "notification_key": "sha256:3d28c79a8d19ebfddfd14a60275b442060d2380bb5ed7b2fa40213e678a195b6",
+  "payload_digest": "sha256:b20a5dc4c0897c1ff82b4038198be6074dc0c139795293c314382e93ea1ff0d1",
+  "kind": "CURRENT_STATUS",
+  "slot": 0,
+  "audience": "family",
+  "template_id": "family-uncertain-v1",
+  "message": "Cortext1 reminder delivery cannot currently be verified. Please check reminders manually. Reference 00000000.",
+  "state": "QUEUED",
+  "attempt_count": 0,
+  "expires_at": "2026-11-24T20:05:00Z"
+}

@@ -1,0 +1,25 @@
+{
+  "contract": "pulse.delivery-attempt",
+  "version": "1.0.0",
+  "id": "delivery-attempt:sample",
+  "created_at": "2026-99-99T25:61:61Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "notification_ref": "outbox-record:sample",
+  "notification_key": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "route_id": "family-primary",
+  "ordinal": 1,
+  "request_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "policy_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "adapter_profile": "fake-independent-v1",
+  "started_at": "2026-11-24T20:00:00Z",
+  "outcome": "UNKNOWN",
+  "reason_code": "ACK_TIMEOUT",
+  "finished_at": "2026-11-24T20:00:10Z",
+  "duration_ms": 10000
+}

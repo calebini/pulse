@@ -1,0 +1,27 @@
+{
+  "contract": "pulse.probe-result",
+  "version": "1.0.0",
+  "id": "probe-result:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "check_id": "spine.semantic",
+  "host_id": "host-example",
+  "service_id": "spine",
+  "observed_at": "2026-11-24T20:00:00Z",
+  "duration_ms": 12,
+  "outcome": "FUTURE_STATE",
+  "quality": "FRESH",
+  "required": true,
+  "reason_code": "PRODUCER_DOWN",
+  "evidence_refs": [
+    "evidence:sample"
+  ],
+  "producer_state": "DOWN",
+  "readiness": "NOT_READY"
+}

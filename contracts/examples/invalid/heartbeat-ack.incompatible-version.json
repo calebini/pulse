@@ -1,0 +1,23 @@
+{
+  "contract": "pulse.heartbeat-ack",
+  "version": "2.0.0",
+  "id": "heartbeat-ack:sample",
+  "created_at": "2026-11-24T20:00:00Z",
+  "correlation_id": "cycle:sample",
+  "provenance": {
+    "component": "monitor",
+    "build_id": "spec-fixture-v1",
+    "config_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "basis": "SYNTHETIC"
+  },
+  "host_id": "host-example",
+  "boot_id": "00000000-0000-4000-8000-000000000001",
+  "sequence": 1,
+  "request_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "result": "ACCEPTED",
+  "receiver_time": "2026-11-24T20:00:00Z",
+  "fallback_transport": "UNKNOWN",
+  "fallback_outcomes": [],
+  "key_id": "fixture-key-v1",
+  "mac": "0000000000000000000000000000000000000000000000000000000000000000"
+}
