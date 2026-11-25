@@ -57,6 +57,23 @@ Use `--bootstrap` for the first start with a new state directory. Later starts r
 
 The default cadence is five seconds. A probe has up to two seconds within the four-second collection deadline. A probe that exceeds its deadline produces `TIMEOUT`. At startup, timestamp-dependent claims wait for stable synchronized clock samples. A live worker can still report `DOWN` through its health file. Missing or stale file evidence yields `UNKNOWN` readiness. A previously confirmed outage can remain open during that gap.
 
+### Exercise the OpenClaw sender offline
+
+Run the slice 1 tests from the project root. They prepare private test destinations and exercise the foreground dispatcher with the checkout's local gateway executable. The executable accepts the OpenClaw `gateway call send` argument shape and returns a synthetic message ID. It uses only local computation.
+
+```sh
+PYTHONPATH=src python3 -B -m unittest discover -s tests -k openclaw -v
+```
+
+For a manual foreground rehearsal, use an isolated test configuration with `heartbeat.enabled=false`. In its MC15 policy, use `profile_id=openclaw-local-test-v1`, `credential_ref=local-test`, a test channel and a current approval on each enabled primary. Place the synthetic destination text in a private 0600 file named for its `destination_ref` under `test-destinations/` beside the policy. Set `destination_digest` to `sha256:` followed by the lowercase SHA-256 of those exact UTF-8 bytes. Use a single printable line without a trailing newline.
+
+```sh
+python3 -B scripts/pulse config validate --openclaw-local-test --file "$config"
+python3 -B scripts/pulse run --openclaw-local-test --config "$config" --bootstrap --cycles 3
+```
+
+The foreground summary reports `OPENCLAW_LOCAL_TEST` and a per-cycle attempt count. The outbox records the redacted message, the digest of the complete request committed before execution and the normalized synthetic receipt. The production profile has a different binding identity and requires target-host qualification. Replay continues to admit the in-process fake alone.
+
 ### Bind required route files
 
 Declare each required service route in MC14 `service_routes` and map its three stages to qualified FILE bindings. The foreground reader supports `service-route-assessment-v1` for an end-to-end producer that measures scheduling, dispatch and provider delivery. Pin each source path to the publisher when preparing the configuration. Use the [two-route MC14 example](../contracts/examples/valid/runtime-config.two-routes.json) for the binding shape.

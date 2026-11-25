@@ -2,7 +2,7 @@
 import json
 import subprocess
 
-from .config import ConfigError, Snapshot, _absolute_path
+from .config import ConfigError, FAKE_PROFILE, Snapshot, _absolute_path, admit_primary_profile
 from .probes import ENV, _kill_group, worker_command
 
 
@@ -12,7 +12,8 @@ def _store_identity(config):
 
 
 class ConfigReload:
-    def __init__(self, path):
+    def __init__(self, path, profile=FAKE_PROFILE):
+        self.profile = profile
         self.path = _absolute_path(path)
         self.cancelled = None
 
@@ -49,6 +50,7 @@ class ConfigReload:
     def admit(self, previous=None):
         pair = self._read("configuration", self.path)
         config, policy = Snapshot(*pair["config"]), Snapshot(*pair["policy"])
+        admit_primary_profile(policy, self.profile)
         if previous is not None and _store_identity(config) != _store_identity(previous):
             raise ConfigError("RELOAD_STORE_IDENTITY_CHANGED")
         return config, policy

@@ -320,9 +320,16 @@ def load_policy(path):
     return policy
 
 
-def load_fake_policy(path):
-    policy = load_policy(path)
-    if any(r["enabled"] and r.get("primary") and r["primary"]["profile_id"] != "fake-primary-v1"
+FAKE_PROFILE = "fake-primary-v1"
+LOCAL_OPENCLAW_PROFILE = "openclaw-local-test-v1"
+
+
+def admit_primary_profile(policy, profile):
+    if any(r["enabled"] and r.get("primary") and r["primary"]["profile_id"] != profile
            for r in policy["routes"]):
-        raise ConfigError("FAKE_PRIMARY_REQUIRED")
+        raise ConfigError("FAKE_PRIMARY_REQUIRED" if profile == FAKE_PROFILE else "LOCAL_OPENCLAW_PROFILE_REQUIRED")
     return policy
+
+
+def load_fake_policy(path):
+    return admit_primary_profile(load_policy(path), FAKE_PROFILE)

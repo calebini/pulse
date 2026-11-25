@@ -72,14 +72,14 @@ def storage(roots):
 
 
 def configuration(kind, path):
-    from pulse_monitor.config import ConfigError, load_config, load_fake_policy
+    from pulse_monitor.config import ConfigError, load_config, load_policy
 
     try:
         if kind == "configuration":
             config = load_config(path)
-            policy = load_fake_policy(config["route_policy_path"])
+            policy = load_policy(config["route_policy_path"])
             return {"config": [config, config.digest], "policy": [policy, policy.digest]}
-        policy = load_fake_policy(path)
+        policy = load_policy(path)
         return {"policy_digest": policy.digest}
     except ConfigError as exc:
         return {"error": str(exc)}

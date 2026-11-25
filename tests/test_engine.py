@@ -7,7 +7,7 @@ import unittest
 import uuid
 from unittest.mock import patch
 
-from pulse_monitor.config import validate_contract
+from pulse_monitor.config import LOCAL_OPENCLAW_PROFILE, validate_contract
 from pulse_monitor.engine import Engine, FakePrimaryTransport
 
 
@@ -276,6 +276,19 @@ class EngineTest(unittest.TestCase):
         self.assertFalse(self.rows("RESOLVED"))
         self.finish(status)
         self.assertEqual(self.rows("RESOLVED")[0]["state"], "QUEUED")
+
+    def test_legacy_fake_receipt_cannot_authorize_openclaw_resolution(self):
+        self.observe(0)
+        self.dispatch()
+        # Simulate the previous milestone's store before the additive transport tables.
+        self.engine.db.executescript("DROP TABLE transport_attempts; DROP TABLE notice_payloads;")
+        self.engine.db.close()
+        self.engine = Engine(self.path, initialize=False, primary_profile=LOCAL_OPENCLAW_PROFILE)
+        self.route["primary"]["profile_id"] = LOCAL_OPENCLAW_PROFILE
+        self.recover(2)
+        self.assertEqual(self.rows("OPEN")[0]["state"], "ACCEPTED")
+        self.assertEqual(self.rows("RESOLVED"), [])
+        self.assertIsNone(self.claim())
 
     def test_ambiguous_and_interrupted_attempts_never_replay(self):
         self.observe(0)

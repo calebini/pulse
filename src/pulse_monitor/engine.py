@@ -9,7 +9,9 @@ import sqlite3
 import uuid
 
 from . import conditions
-from .delivery import DELIVERY_SCHEMA, Claim, Delivery, FakePrimaryTransport, digest, encode, revision, timestamp
+from .config import FAKE_PROFILE, LOCAL_OPENCLAW_PROFILE
+from .openclaw import LocalOpenClawTransport
+from .delivery import DELIVERY_SCHEMA, TRANSPORT_SCHEMA, Claim, Delivery, FakePrimaryTransport, digest, encode, revision, timestamp
 
 
 SCHEMA = """
@@ -69,7 +71,9 @@ def _public(episode):
 
 
 class Engine:
-    def __init__(self, path, *, initialize=True):
+    def __init__(self, path, *, initialize=True, primary_profile=FAKE_PROFILE):
+        if primary_profile not in (FAKE_PROFILE, LOCAL_OPENCLAW_PROFILE):
+            raise ValueError("UNSUPPORTED_PRIMARY")
         location = path if initialize else Path(path).absolute().as_uri() + "?mode=rw"
         self.db = sqlite3.connect(location, uri=not initialize, timeout=1, isolation_level=None)
         try:
@@ -85,11 +89,18 @@ class Engine:
                     raise ValueError("UNRECOGNIZED_STATE")
                 self.db.executescript("BEGIN IMMEDIATE;" + SCHEMA + DELIVERY_SCHEMA
                                       + "PRAGMA user_version=1; COMMIT;")
-            self.delivery = Delivery(self.db)
+            self.db.executescript(TRANSPORT_SCHEMA)
+            self.delivery = Delivery(self.db, primary_profile)
             # Lock ownership guarantees that outstanding claims belonged to an interrupted run.
             with self.transaction():
                 self.db.execute("""INSERT OR IGNORE INTO receipts
                                    SELECT attempt_id,'UNKNOWN',NULL,NULL FROM attempts WHERE outcome IS NULL""")
+                for row in self.db.execute("""SELECT t.attempt_id,t.attempt FROM transport_attempts t
+                                              JOIN attempts a USING(attempt_id) WHERE a.outcome IS NULL""").fetchall():
+                    record = json.loads(row["attempt"])
+                    record.update(outcome="UNKNOWN", reason_code="INTERRUPTED_ATTEMPT")
+                    self.db.execute("UPDATE transport_attempts SET attempt=? WHERE attempt_id=?",
+                                    (encode(record), row["attempt_id"]))
                 self.db.execute("UPDATE attempts SET outcome='UNKNOWN' WHERE outcome IS NULL")
                 self.db.execute("UPDATE notices SET state='UNKNOWN' WHERE state='IN_FLIGHT'")
                 for row in self.db.execute("SELECT episode_id,context FROM episodes WHERE state='RECOVERING'").fetchall():
@@ -430,26 +441,38 @@ class Engine:
     def claim(self, *, policy, now, max_attempts=3):
         with self.transaction():
             latest = self.db.execute("SELECT snapshot FROM evaluations ORDER BY rowid DESC LIMIT 1").fetchone()
-            if latest is None or "CLOCK_UNTRUSTED" in json.loads(latest["snapshot"])["reason_codes"]:
+            snapshot = json.loads(latest["snapshot"]) if latest else None
+            if not snapshot or "CLOCK_UNTRUSTED" in snapshot["reason_codes"]:
                 return None
             self.delivery.retain_policy(policy)
-            return self.delivery.claim(policy, timestamp(now), *self._clock(), min(3, max_attempts))
+            return self.delivery.claim(policy, timestamp(now), *self._clock(), min(3, max_attempts), snapshot["provenance"])
 
-    def complete(self, claim, outcome, *, policy, now, max_attempts=3, provider_ref=None):
+    def complete(self, claim, outcome, *, policy, now, max_attempts=3, provider_ref=None, receipt=None):
         with self.transaction():
             self.delivery.retain_policy(policy)
             self.delivery.complete(claim, outcome, policy, timestamp(now), *self._clock(),
-                                   min(3, max_attempts), provider_ref)
+                                   min(3, max_attempts), provider_ref, receipt)
 
-    def dispatch(self, *, policy, now, transport, max_attempts=3, stopping=None):
-        if type(transport) is not FakePrimaryTransport:
-            raise ValueError("FAKE_PRIMARY_REQUIRED")
+    def dispatch(self, *, policy, now, transport, max_attempts=3, stopping=None, authorize=None, policy_path=None):
+        if type(transport) not in (FakePrimaryTransport, LocalOpenClawTransport) or transport.profile != self.delivery.profile:
+            raise ValueError("UNSUPPORTED_PRIMARY")
         count = 0
         while stopping is None or not stopping():
+            if authorize:
+                now = authorize()
+                if now is None or (stopping and stopping()):
+                    break
             claim = self.claim(policy=policy, now=now, max_attempts=max_attempts)
             if claim is None:
                 break
-            outcome, reference = transport.send(claim)
-            self.complete(claim, outcome, provider_ref=reference, policy=policy, now=now, max_attempts=max_attempts)
+            receipt = None
+            if isinstance(transport, LocalOpenClawTransport):
+                primary = next(r["primary"] for r in policy["routes"] if r["route_id"] == claim.route_id)
+                receipt = transport.send(claim.request, primary, policy_path)
+                outcome, reference = receipt["outcome"], receipt.get("provider_ref")
+            else:
+                outcome, reference = transport.send(claim)
+            self.complete(claim, outcome, provider_ref=reference, receipt=receipt,
+                          policy=policy, now=now, max_attempts=max_attempts)
             count += 1
         return count

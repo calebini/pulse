@@ -1,4 +1,4 @@
-"""Run standalone Monitor with heartbeats disabled and a fake primary transport."""
+"""Run standalone Monitor with heartbeats disabled and local test transports."""
 import argparse
 from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
@@ -13,9 +13,11 @@ from time import monotonic
 import uuid
 
 from . import artifacts, inspection
-from .config import ConfigError, load_config, load_fake_policy, read_json_file, validate_contract
+from .config import (ConfigError, LOCAL_OPENCLAW_PROFILE, admit_primary_profile, load_config,
+                     load_fake_policy, load_policy, read_json_file, validate_contract)
 from .config_reload import ConfigReload
 from .delivery import FakePrimaryTransport
+from .openclaw import LocalOpenClawTransport
 from .engine import Engine
 from .evaluation import evaluate_cycle, ObservationClock
 from .probes import HostProbes
@@ -121,13 +123,14 @@ def foreground(config_path, *, bootstrap, stop, report, cycle_limit=None, probes
     transport = FakePrimaryTransport() if transport is None else transport
     boot = str(uuid.uuid4())
     clock = ObservationClock(allow_initial_sync=False)
-    reloader = ConfigReload(config_path)
+    rehearsal = isinstance(transport, LocalOpenClawTransport)
+    reloader = ConfigReload(config_path, transport.profile)
     with ExitStack() as stack:
         stack.enter_context(closing(reloader))
         stack.enter_context(closing(probes))
         config, policy = reloader.admit()
         db = stack.enter_context(artifacts.writer(config, bootstrap=bootstrap, mode="foreground"))
-        engine = stack.enter_context(Engine(db, initialize=bootstrap))
+        engine = stack.enter_context(Engine(db, initialize=bootstrap, primary_profile=transport.profile))
         retention = Retention(engine)
         cycles = missed = 0
         publication = reconcile(engine, config)
@@ -157,29 +160,39 @@ def foreground(config_path, *, bootstrap, stop, report, cycle_limit=None, probes
                 offset=offset, observed=True, missed_cycles=missed,
                 config_rejected=config_reload["status"] == "REJECTED")
             policy_status = "ADMITTED"
-            if not stop.is_set() and "CLOCK_UNTRUSTED" not in ev.snapshot["reason_codes"]:
+
+            def authorize():
+                nonlocal policy_status
                 try:
                     reloader.check_dispatch(config, policy)
                 except ConfigError:
                     policy_status = "UNAVAILABLE"
-                else:
-                    dispatch_time = datetime.now(timezone.utc)
-                    drift = (dispatch_time - moment).total_seconds() - (monotonic() - sampled_at)
-                    if not stop.is_set() and dispatch_time >= moment and abs(drift) <= 2:
-                        engine.dispatch(policy=policy, now=dispatch_time, transport=transport,
-                                        max_attempts=config["max_attempts"], stopping=stop.is_set)
+                    return None
+                dispatch_time = datetime.now(timezone.utc)
+                drift = (dispatch_time - moment).total_seconds() - (monotonic() - sampled_at)
+                if dispatch_time < moment or abs(drift) > 2:
+                    return None
+                return dispatch_time
+
+            dispatch_count = 0
+            if not stop.is_set() and "CLOCK_UNTRUSTED" not in ev.snapshot["reason_codes"]:
+                dispatch_count = engine.dispatch(policy=policy, now=moment, transport=transport,
+                                                 max_attempts=config["max_attempts"], stopping=stop.is_set,
+                                                 authorize=authorize, policy_path=config["route_policy_path"])
             maintenance = retention.run(config, ev.snapshot, publication, policy.digest)
             report({"sequence": ev.snapshot["evaluation_sequence"], "basis": "OBSERVED",
                     "health": incident["operational"] if incident else ev.snapshot["operational"],
                     "liveness": ev.snapshot["liveness"], "readiness": ev.snapshot["readiness"],
                     "service_delivery": ev.snapshot["service_delivery"], "missed_cycles": missed,
                     "config_digest": config.digest, "config_reload": config_reload,
-                    "off_host_monitoring": "DISABLED", "primary_transport": "FAKE",
+                    "off_host_monitoring": "DISABLED", "primary_transport": "OPENCLAW_LOCAL_TEST" if rehearsal else "FAKE",
                     "publication": publication, "policy": policy_status, "retention": maintenance,
-                    "fake_attempts": [claim.kind for claim in transport.calls],
+                    **({"local_test_attempts": dispatch_count} if rehearsal else
+                       {"fake_attempts": [claim.kind for claim in transport.calls]}),
                     "probes": [{k: p[k] for k in ("check_id", "outcome", "reason_code", "quality", "duration_ms")}
                                for p in ev.results]})
-            transport.calls.clear()
+            if not rehearsal:
+                transport.calls.clear()
             cycles += 1
             interval = config["poll_interval_ms"] / 1000
             scheduled += interval
@@ -277,11 +290,14 @@ def main(argv=None):
     poll = commands.add_parser("run", help="poll the host in the foreground with the local fake primary")
     poll.add_argument("--config", required=True, type=Path)
     poll.add_argument("--bootstrap", action="store_true", help="initialize a brand new private foreground store")
+    poll.add_argument("--openclaw-local-test", action="store_true",
+                      help="use the checkout's offline gateway-send fixture and local-test policy")
     poll.add_argument("--cycles", type=int, help="stop after this many completed cycles")
     demo = commands.add_parser("demo", help="create and run the two-route synthetic outage scenario")
     demo.add_argument("directory", type=Path)
     validate = commands.add_parser("config").add_subparsers(dest="command_action", required=True).add_parser("validate")
     validate.add_argument("--file", required=True, type=Path)
+    validate.add_argument("--openclaw-local-test", action="store_true", help="validate a local-test policy")
     inspections = commands.add_parser("inspect").add_subparsers(dest="command_action", required=True)
     for operation in ("health", "incidents", "outbox"):
         inspect = inspections.add_parser(operation)
@@ -305,13 +321,17 @@ def main(argv=None):
                 raise ConfigError("INVALID_CYCLE_LIMIT")
             with _stop_on_signals() as stop:
                 return foreground(args.config, bootstrap=args.bootstrap, stop=stop, cycle_limit=args.cycles,
+                                  transport=LocalOpenClawTransport() if args.openclaw_local_test else None,
                                   report=lambda cycle: print(json.dumps(cycle), flush=True))
         elif args.command == "inspect":
             with _inspection_deadline():
                 result = inspect_command(args)
         else:
             config = load_config(args.file)
-            _policy(config)
+            if args.openclaw_local_test:
+                admit_primary_profile(load_policy(config["route_policy_path"]), LOCAL_OPENCLAW_PROFILE)
+            else:
+                _policy(config)
             result = _inspection(config, "config-validate")
     except ConfigError as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)

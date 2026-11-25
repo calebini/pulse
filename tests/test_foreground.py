@@ -19,10 +19,11 @@ from unittest.mock import patch
 import uuid
 
 from pulse_monitor.cli import foreground, inspect_health, replay
-from pulse_monitor.config import ConfigError, load_config, load_policy
+from pulse_monitor.config import ConfigError, LOCAL_OPENCLAW_PROFILE, load_config, load_policy, validate_contract
 from pulse_monitor.config_reload import ConfigReload
 from pulse_monitor.demo import example
 from pulse_monitor.evaluation import evaluate_cycle
+from pulse_monitor.openclaw import LocalOpenClawTransport, _invoke
 from pulse_monitor.probes import HostProbes, command
 
 
@@ -153,11 +154,85 @@ class ForegroundMonitor(unittest.TestCase):
             else:
                 self.write(path, self.route_record(route, stamp, sequence))
 
-    def run_on_clock(self, clock, cycles, report, *, probes=None):
+    def run_on_clock(self, clock, cycles, report, *, probes=None, transport=None):
         probes = probes or HostProbes(command_for=self.fixture_command)
         with patch("pulse_monitor.cli.datetime", clock), patch("pulse_monitor.cli.monotonic", clock.monotonic):
             self.assertEqual(foreground(self.config_path, bootstrap=True, stop=clock, report=report,
-                                        cycle_limit=cycles, probes=probes), 0)
+                                        cycle_limit=cycles, probes=probes, transport=transport), 0)
+
+    def prepare_local_sender(self):
+        policy = json.loads(self.policy_path.read_bytes())
+        primary = policy["routes"][0]["primary"]
+        dest = "Offline-Recipient"
+        primary.update(profile_id=LOCAL_OPENCLAW_PROFILE, credential_ref="local-test",
+                       destination_digest="sha256:" + sha256(dest.encode()).hexdigest())
+        directory = self.policy_path.parent / "test-destinations"
+        directory.mkdir(mode=0o700)
+        path = directory / primary["destination_ref"]
+        path.write_bytes(dest.encode())
+        path.chmod(0o600)
+        self.write(self.policy_path, policy)
+        self.sample()
+        return policy, path
+
+    def test_local_openclaw_commits_request_before_exec_and_records_bound_receipt(self):
+        policy, dest = self.prepare_local_sender()
+        # Give the dispatcher a second eligible route. Revoke it while the first child runs.
+        other = deepcopy(policy["routes"][0])
+        other["route_id"] = "second-operator"
+        policy["routes"].append(other)
+        self.write(self.policy_path, policy)
+        db_path = self.state / "pulse.sqlite"
+        invoked = []
+        def run_fixture(argv):
+            with closing(sqlite3.connect(db_path)) as db:
+                request, attempt, state = db.execute("""SELECT t.request,t.attempt,n.state FROM transport_attempts t
+                    JOIN attempts a USING(attempt_id) JOIN notices n USING(notification_key)""").fetchone()
+            req, att = json.loads(request), json.loads(attempt)
+            validate_contract(req, "transport-request")
+            validate_contract(att, "delivery-attempt")
+            self.assertEqual((state, att["outcome"]), ("IN_FLIGHT", "IN_FLIGHT"))
+            self.assertEqual(att["request_digest"], "sha256:" + sha256(request.encode()).hexdigest())
+            self.assertEqual(req["payload_digest"], "sha256:" + sha256(req["message"].encode()).hexdigest())
+            self.assertEqual((req["attempt_ref"], req["notification_key"]), (att["id"], att["notification_key"]))
+            params = json.loads(argv[-2])
+            self.assertEqual(params, {"channel": other["primary"]["channel"], "to": dest.read_text(),
+                                      "message": req["message"], "idempotencyKey": req["notification_key"]})
+            self.assertNotIn(dest.read_text(), request + attempt)
+            other["enabled"] = False
+            self.write(self.policy_path, policy)
+            invoked.append(req)
+            return _invoke(argv)
+
+        reports = []
+        with patch("pulse_monitor.openclaw._invoke", side_effect=run_fixture):
+            self.run_on_clock(PollClock(), 3, reports.append, transport=LocalOpenClawTransport())
+        self.assertEqual(len(invoked), 1)
+        self.assertEqual(sum(r["local_test_attempts"] for r in reports), 1)
+        self.assertTrue(all((r["off_host_monitoring"], r["primary_transport"]) ==
+                            ("DISABLED", "OPENCLAW_LOCAL_TEST") for r in reports))
+        with closing(sqlite3.connect(db_path)) as db:
+            receipt, attempt = [json.loads(x) for x in db.execute("SELECT receipt,attempt FROM transport_attempts").fetchone()]
+            states = dict(db.execute("SELECT route_id,state FROM notices WHERE kind='OPEN'"))
+        validate_contract(receipt, "delivery-receipt")
+        self.assertEqual(states, {"operator-primary": "ACCEPTED", "second-operator": "CANCELLED"})
+        self.assertEqual(receipt["outcome"], "ACCEPTED")
+        self.assertEqual(receipt["attempt_ref"], invoked[0]["attempt_ref"])
+        self.assertEqual(receipt["provenance"]["basis"], "SYNTHETIC")
+        self.assertEqual(attempt["receipt_ref"], receipt["id"])
+        self.assertRegex(receipt["provider_ref"], r"^Msg-[a-f0-9]{32}$")
+        self.assertEqual(receipt["provider_ref_digest"], "sha256:" + sha256(receipt["provider_ref"].encode()).hexdigest())
+
+    def test_local_openclaw_blocks_changed_destination_and_replay_refuses_profile(self):
+        _, dest = self.prepare_local_sender()
+        with self.assertRaisesRegex(ConfigError, "UNSUPPORTED_REPLAY_TRANSPORT"):
+            replay(self.config_path, self.source)
+        dest.write_text("Replacement")
+        with patch("pulse_monitor.openclaw._invoke", side_effect=AssertionError("unapproved destination")):
+            self.run_on_clock(PollClock(), 2, lambda _: None, transport=LocalOpenClawTransport())
+        with closing(sqlite3.connect(self.state / "pulse.sqlite")) as db:
+            receipt = json.loads(db.execute("SELECT receipt FROM transport_attempts").fetchone()[0])
+        self.assertEqual((receipt["outcome"], receipt["reason_code"]), ("FAILED", "DESTINATION_MISMATCH"))
 
     def test_silent_required_route_blocks_recovery_until_new_full_window(self):
         self.add_service_routes()

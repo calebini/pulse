@@ -1,10 +1,12 @@
-"""Durable recipient selection and fake primary handoffs for synthetic replay."""
+"""Durable recipient selection, primary attempts and normalized receipts."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 import json
 import uuid
+
+from .config import FAKE_PROFILE, LOCAL_OPENCLAW_PROFILE, validate_contract
 
 
 def encode(value):
@@ -44,10 +46,13 @@ class Claim:
     kind: str
     severity: str
     ordinal: int
+    request: dict | None = None
 
 
 class FakePrimaryTransport:
     """Deterministic local simulation. No destination, credential or network adapter."""
+
+    profile = FAKE_PROFILE
 
     def __init__(self, outcomes=()):
         self.outcomes = iter((outcomes,) if isinstance(outcomes, str) else outcomes)
@@ -93,17 +98,43 @@ CREATE TABLE IF NOT EXISTS decisions (
 """
 
 
+# Additive tables also open existing v1 stores. Deleting their owner retires the audit.
+TRANSPORT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS notice_payloads (
+    notification_key TEXT PRIMARY KEY REFERENCES notices ON DELETE CASCADE,
+    message TEXT NOT NULL, payload_digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS transport_attempts (
+    attempt_id TEXT PRIMARY KEY REFERENCES attempts ON DELETE CASCADE,
+    request TEXT NOT NULL, attempt TEXT NOT NULL, receipt TEXT
+);
+"""
+
+
+def render_message(episode_id, audience, kind, severity):
+    if kind == "RESOLVED":
+        text = "Cortext1 reminder service has passed recovery checks."
+    elif severity == "UNCERTAIN":
+        text = "Cortext1 reminder delivery cannot currently be verified. Please check reminders manually."
+    else:
+        text = "Cortext1 reminders may be interrupted. Please check reminders manually."
+    prefix = f"{kind}. " if audience == "operator" else ""
+    return f"{prefix}{text} Reference {episode_id[:8]}."
+
+
 MAX_OUTSTANDING_ROWS = 10000
 MAX_OUTSTANDING_BYTES = 64 * 1024 * 1024
 _OUTSTANDING = "state IN ('QUEUED','RETRY_WAIT','IN_FLIGHT','UNKNOWN')"
 # Reserve text bytes, both boot IDs, and 256 bytes for the remaining bounded
 # state, ordinals, timestamps and record header, including future retry fields.
 _INTENT_BYTES = """(length(CAST(notification_key || episode_id || route_id || audience || binding ||
-                   destination_digest || policy_digest || kind || severity || boot_id || boot_id AS BLOB)) + 256)"""
+                   destination_digest || policy_digest || kind || severity || boot_id || boot_id AS BLOB)) + coalesce((SELECT length(message) + length(payload_digest) FROM notice_payloads p
+                   WHERE p.notification_key=notices.notification_key), 0) + 256)"""
 
 
 class Delivery:
-    def __init__(self, connection):
+    def __init__(self, connection, profile):
+        self.profile = profile
         self.db = connection
 
     def record(self, episode, route_id, kind, slot, policy, reason):
@@ -122,7 +153,7 @@ class Delivery:
     def authorized(self, route, episode, severity, policy, now):
         approval = route["approval"]
         if not (route["enabled"] and severity in route["allowed_classes"] and binding(route)
-                and route["primary"]["profile_id"] == "fake-primary-v1"
+                and route["primary"]["profile_id"] == self.profile
                 and approval["reference"] and approval["approver"]
                 and timestamp(approval["approved_at"]) <= now < timestamp(approval["expires_at"])):
             return False
@@ -189,6 +220,9 @@ class Delivery:
             (key, eid, rid, route["audience"], binding(route), primary["destination_digest"], revision(policy),
              kind, slot, severity, episode["revision"], now, expiry, boot, mono))
 
+        if self.profile == LOCAL_OPENCLAW_PROFILE:
+            message = render_message(eid, route["audience"], kind, severity)
+            self.db.execute("INSERT INTO notice_payloads VALUES (?,?,?)", (key, message, digest(message)))
         self.enforce_capacity()
 
     def enforce_capacity(self):
@@ -270,7 +304,7 @@ class Delivery:
             return "CANCELLED"
         return None
 
-    def claim(self, policy, now, boot, mono, max_attempts):
+    def claim(self, policy, now, boot, mono, max_attempts, provenance):
         pending = self.db.execute(
             """SELECT * FROM notices WHERE state IN ('QUEUED','RETRY_WAIT')
                ORDER BY CASE WHEN kind='OPEN' AND severity='CRITICAL' THEN 0
@@ -297,16 +331,42 @@ class Delivery:
                    (episode_id=? AND kind='OPEN' AND state IN ('QUEUED','RETRY_WAIT') AND notification_key<>?))""",
                 (row["route_id"], row["episode_id"], key)).fetchone():
                 continue
-            claim = Claim(str(uuid.uuid4()), key, row["route_id"], row["audience"], row["kind"],
-                          row["severity"], row["attempts"] + 1)
+            attempt_id = str(uuid.uuid4())
+            ordinal = row["attempts"] + 1
             self.db.execute("INSERT INTO attempts VALUES (?,?,?,?,?,NULL,NULL)",
-                            (claim.attempt_id, key, claim.ordinal, row["binding"], revision(policy)))
+                            (attempt_id, key, ordinal, row["binding"], revision(policy)))
+            request = None
+            if self.profile == LOCAL_OPENCLAW_PROFILE:
+                request = self.record_request(row, attempt_id, ordinal, revision(policy), now, provenance)
+            claim = Claim(attempt_id, key, row["route_id"], row["audience"], row["kind"],
+                          row["severity"], ordinal, request)
             self.db.execute("UPDATE notices SET state='IN_FLIGHT', attempts=? WHERE notification_key=?",
                             (claim.ordinal, key))
             return claim
         return None
 
-    def complete(self, claim, outcome, policy, now, boot, mono, max_attempts, provider_ref):
+    def record_request(self, row, attempt_id, ordinal, policy_digest, now, provenance):
+        payload = self.db.execute("SELECT * FROM notice_payloads WHERE notification_key=?",
+                                  (row["notification_key"],)).fetchone()
+        stamp = datetime.fromtimestamp(now, timezone.utc).isoformat().replace("+00:00", "Z")
+        common = dict(version="1.0.0", created_at=stamp, correlation_id="incident:" + row["episode_id"],
+                      provenance=dict(provenance, component="monitor", basis="SYNTHETIC", build_id=self.profile),
+                      notification_key=row["notification_key"], policy_digest=policy_digest, route_id=row["route_id"])
+        attempt_ref = "delivery-attempt:" + attempt_id
+        request = dict(common, contract="pulse.transport-request", id="request:" + attempt_id, attempt_ref=attempt_ref,
+                       binding_profile=self.profile, audience=row["audience"], deadline_ms=10000,
+                       message=payload["message"], payload_digest=payload["payload_digest"])
+        validate_contract(request, "transport-request")
+        encoded = encode(request)
+        attempt = dict(common, contract="pulse.delivery-attempt", id=attempt_ref, ordinal=ordinal,
+                       notification_ref="outbox:" + row["notification_key"].split(":")[1],
+                       request_digest=digest(encoded), adapter_profile=self.profile, started_at=stamp,
+                       outcome="IN_FLIGHT", reason_code="CLAIM_COMMITTED")
+        validate_contract(attempt, "delivery-attempt")
+        self.db.execute("INSERT INTO transport_attempts VALUES (?,?,?,NULL)", (attempt_id, encoded, encode(attempt)))
+        return request
+
+    def complete(self, claim, outcome, policy, now, boot, mono, max_attempts, provider_ref, receipt=None):
         attempt = self.db.execute("SELECT * FROM attempts WHERE attempt_id=?", (claim.attempt_id,)).fetchone()
         if not attempt or attempt["notification_key"] != claim.notification_key or attempt["ordinal"] != claim.ordinal:
             raise ValueError("UNMATCHED_RECEIPT")
@@ -315,7 +375,20 @@ class Delivery:
         episode = self.db.execute("SELECT * FROM episodes WHERE episode_id=?", (notice["episode_id"],)).fetchone()
         if outcome not in {"ACCEPTED","CONFIRMED","SAFE_RETRY","FAILED","UNKNOWN"}:
             outcome = "UNKNOWN"
-        if outcome in {"ACCEPTED","CONFIRMED"} and provider_ref != "fake:" + claim.attempt_id:
+        audit = None
+        if json.loads(attempt["binding"])[2] == LOCAL_OPENCLAW_PROFILE:
+            audit = self.db.execute("SELECT * FROM transport_attempts WHERE attempt_id=?", (claim.attempt_id,)).fetchone()
+            if receipt is None or not audit:
+                raise ValueError("UNMATCHED_RECEIPT")
+            validate_contract(receipt, "delivery-receipt")
+            request = json.loads(audit["request"])
+            if (any(receipt[k] != request[k] for k in ("attempt_ref", "notification_key", "route_id", "correlation_id"))
+                    or outcome != receipt["outcome"] or provider_ref != receipt.get("provider_ref")
+                    or (provider_ref and digest(provider_ref) != receipt["provider_ref_digest"])):
+                raise ValueError("UNMATCHED_RECEIPT")
+        elif receipt is not None:
+            raise ValueError("UNMATCHED_RECEIPT")
+        elif outcome in {"ACCEPTED","CONFIRMED"} and provider_ref != "fake:" + claim.attempt_id:
             outcome = "UNKNOWN"
         prior = attempt["outcome"]
         if prior is not None and not (prior == "UNKNOWN" and outcome in {"ACCEPTED","CONFIRMED"}
@@ -323,6 +396,13 @@ class Delivery:
             if prior != outcome:
                 self.record(episode, notice["route_id"], notice["kind"], notice["slot"], policy, "RECEIPT_CONFLICT")
             return
+        if audit is not None:
+            record = json.loads(audit["attempt"])
+            record.update(outcome=outcome, reason_code=receipt["reason_code"], finished_at=receipt["received_at"],
+                          receipt_ref=receipt["id"])
+            validate_contract(record, "delivery-attempt")
+            self.db.execute("UPDATE transport_attempts SET attempt=?,receipt=? WHERE attempt_id=?",
+                            (encode(record), encode(receipt), claim.attempt_id))
         disposition = outcome
         if outcome == "SAFE_RETRY":
             disposition = self.disposition(notice, episode, policy, now)
