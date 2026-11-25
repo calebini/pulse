@@ -70,3 +70,13 @@ A missing, stale or rejected required file leaves the route visible with a cover
 Atomically replace the private configuration or policy file. For a coordinated config and policy update, write the new policy at a fresh private path first, then atomically replace the config with one that references it. Monitor admits the pair between polls, and each cycle uses a single immutable snapshot. Active config digests and reload results appear in the cycle output. An invalid edit or a timeout leaves the prior configuration and collection schedule active. Changes to the host, monitored service, state directory or archive root require a new invocation and compatible store. A change to the configured evidence binding resets the recovery window for the affected incident.
 
 Before dispatch, Monitor confirms that the policy file still matches the admitted policy. If the file changed during collection or became unreadable, fake dispatch waits for a subsequent admitted cycle.
+
+### Verify recovery after a Monitor restart
+
+Run the restart test from the project root. It launches two foreground Monitor processes against a shared private store and uses test files for Spine and both service routes. The test stops the first process with SIGTERM during the outage. The replacement holds the same incident open while one route remains unavailable and verifies recovery once all required sources make progress. It uses a two-second poll interval and waits a full minute of real elapsed time for recovery.
+
+```sh
+PYTHONPATH=src python3 -B -m unittest discover -s tests -p test_foreground.py -k foreground_process_restart -v
+```
+
+The test checks the durable incident ID, both fake receipts, the recovery witnesses and the disabled off-host status. [Verification record](evidence/foreground-step3.json)

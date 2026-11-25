@@ -186,6 +186,7 @@ The [implementation plan](../implementation-plan.md) records the current design 
 - [contracts/schemas/transport-request.schema.json](../../contracts/schemas/transport-request.schema.json)
 - [docs/evidence/foreground-step1.json](../../docs/evidence/foreground-step1.json)
 - [docs/evidence/foreground-step2.json](../../docs/evidence/foreground-step2.json)
+- [docs/evidence/foreground-step3.json](../../docs/evidence/foreground-step3.json)
 - [docs/evidence/orientation.md](../../docs/evidence/orientation.md)
 - [docs/evidence/ratification-r7.json](../../docs/evidence/ratification-r7.json)
 - [docs/evidence/reviewed-manifest.json](../../docs/evidence/reviewed-manifest.json)

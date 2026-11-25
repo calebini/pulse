@@ -1,10 +1,12 @@
 """Exercise the real foreground scheduler and bounded adapters in private stores."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+from select import select
 import signal
 import sqlite3
 import subprocess
@@ -26,6 +28,17 @@ from pulse_monitor.probes import HostProbes, command
 
 PROCESS = ("ActiveState=active\nSubState=running\nResult=success\n"
            "NRestarts=0\nInvocationID=fedcba98765432100123456789abcdef\n")
+
+START_FOREGROUND = """
+import sys
+from unittest.mock import patch
+from pulse_monitor.cli import main
+from pulse_monitor.probes import HostProbes
+from test_foreground import ForegroundMonitor
+
+with patch("pulse_monitor.cli.HostProbes", return_value=HostProbes(command_for=ForegroundMonitor.fixture_command)):
+    raise SystemExit(main(sys.argv[1:]))
+"""
 
 
 def child(code):
@@ -179,6 +192,135 @@ class ForegroundMonitor(unittest.TestCase):
         evidence = json.loads(evidence)
         self.assertEqual((episode_count, evidence["successful_samples"], evidence["window_ms"]), (1, 3, 60000))
         self.assertEqual([int(ref.rsplit(":", 1)[-1]) for ref in evidence["snapshot_refs"]], [18, 19, 30])
+
+    @contextmanager
+    def monitor_process(self, *, bootstrap=False):
+        root = Path(__file__).resolve().parents[1]
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(root / "src"), str(root / "tests")]))
+        argv = [sys.executable, "-B", "-c", START_FOREGROUND, "run", "--config", str(self.config_path)]
+        if bootstrap:
+            argv.append("--bootstrap")
+        with subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+            try:
+                yield process
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=7)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=3)
+
+    def cycle_from(self, process):
+        ready, _, _ = select([process.stdout], [], [], 9)
+        self.assertTrue(ready, "Monitor did not report a foreground cycle")
+        line = process.stdout.readline()
+        self.assertTrue(line, process.stderr.read() if process.poll() is not None else "Monitor closed stdout")
+        cycle = json.loads(line)
+        self.assertEqual((cycle["off_host_monitoring"], cycle["primary_transport"], cycle["publication"]),
+                         ("DISABLED", "FAKE", "PUBLISHED"))
+        return cycle
+
+    def test_foreground_process_restart_preserves_incident_and_exactly_one_notice_each(self):
+        self.add_service_routes()
+        self.config.update(poll_interval_ms=2000, probe_timeout_ms=1000, cycle_deadline_ms=1700)
+        self.write(self.config_path, self.config)
+        generation = 0
+
+        def publish(*, spine_up=False, route_a_up=False, route_b_up=False):
+            nonlocal generation
+            generation += 1
+            stamp = self.stamp(datetime.now(timezone.utc))
+            health = example("spine-health-legacy")
+            health["snapshot_ts_utc"] = stamp
+            if spine_up:
+                health.update(state="UP", is_ready=True, last_successful_cycle_id=f"work-restart-{generation}",
+                              last_failure_reason=None)
+            # Each publication lands after a completed cycle, so the next poll
+            # sees one stable generation of each independent producer file.
+            self.write(self.source, health)
+            for route, up in (("reminders-a", route_a_up), ("reminders-b", route_b_up)):
+                record = self.route_record(route, stamp, generation)
+                if not up:
+                    record["capability"] = "UNAVAILABLE"
+                    record["routes"][0].update(capability="UNAVAILABLE", reason_code="PROVIDER_UNAVAILABLE")
+                self.write(self.route_paths[route], record)
+
+        db_path = self.state / "pulse.sqlite"
+        publish()
+        first_notices = []
+        with self.monitor_process(bootstrap=True) as original:
+            for _ in range(5):
+                cycle = self.cycle_from(original)
+                first_notices.extend(cycle["fake_attempts"])
+                if first_notices:
+                    break
+                publish()
+            self.assertEqual(first_notices, ["OPEN"])
+            self.assertEqual(cycle["health"], "DOWN")
+            with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as db:
+                original_id, state = db.execute("SELECT episode_id,state FROM episodes").fetchone()
+                first_boot, = db.execute("SELECT boot_id FROM evaluations LIMIT 1").fetchone()
+            self.assertEqual(state, "OPEN")
+        self.assertEqual(original.returncode, 0)
+
+        publish()
+        after_restart = []
+        with self.monitor_process() as replacement:
+            self.assertNotEqual(original.pid, replacement.pid)
+            first = self.cycle_from(replacement)
+            self.assertEqual((first["sequence"], first["health"], first["fake_attempts"]), (1, "DOWN", []))
+            with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as db:
+                self.assertEqual(db.execute("SELECT episode_id,state FROM episodes").fetchall(),
+                                 [(original_id, "OPEN")])
+                second_boot, = db.execute("SELECT boot_id FROM evaluations ORDER BY rowid DESC LIMIT 1").fetchone()
+            self.assertNotEqual(first_boot, second_boot)
+
+            for _ in range(5):
+                publish(spine_up=True, route_a_up=True)
+                cycle = self.cycle_from(replacement)
+                after_restart.extend(cycle["fake_attempts"])
+                if cycle["service_delivery"] == "PARTIAL":
+                    break
+            self.assertEqual(cycle["service_delivery"], "PARTIAL")
+            self.assertNotIn(cycle["health"], {"UP", "RECOVERING"})
+            self.assertEqual(after_restart, [])
+
+            recovery_started = None
+            for _ in range(39):
+                publish(spine_up=True, route_a_up=True, route_b_up=True)
+                cycle = self.cycle_from(replacement)
+                after_restart.extend(cycle["fake_attempts"])
+                if recovery_started is None and cycle["health"] == "RECOVERING":
+                    recovery_started = cycle["sequence"]
+                if "RESOLVED" in cycle["fake_attempts"]:
+                    break
+            self.assertIsNotNone(recovery_started)
+            self.assertEqual(after_restart, ["RESOLVED"])
+            self.assertEqual((cycle["health"], cycle["service_delivery"]), ("UP", "AVAILABLE"))
+            publish(spine_up=True, route_a_up=True, route_b_up=True)
+            self.assertEqual(self.cycle_from(replacement)["fake_attempts"], [])
+        self.assertEqual(replacement.returncode, 0)
+
+        with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as db:
+            self.assertEqual(db.execute("SELECT episode_id,state FROM episodes").fetchall(),
+                             [(original_id, "RESOLVED")])
+            notices = db.execute("SELECT episode_id,kind,state,attempts FROM notices ORDER BY rowid").fetchall()
+            self.assertEqual(notices, [(original_id, "OPEN", "ACCEPTED", 1), (original_id, "RESOLVED", "ACCEPTED", 1)])
+            evidence, = db.execute("SELECT evidence FROM transitions WHERE state='RESOLVED'").fetchone()
+            evidence = json.loads(evidence)
+            self.assertGreaterEqual(evidence["window_ms"], 60000)
+            self.assertEqual(evidence["successful_samples"], 3)
+            self.assertEqual(evidence["snapshot_refs"][0], f"snapshot:{second_boot}:{recovery_started}")
+            self.assertTrue(all(ref.startswith(f"snapshot:{second_boot}:") for ref in evidence["snapshot_refs"]))
+        health = inspect_health(load_config(self.config_path))
+        self.assertEqual((health["health_state"], health["off_host_monitoring"]), ("UP", "DISABLED"))
+        print(json.dumps({"case": "foreground_process_restart", "episode_count": 1, "monitor_boots": 2,
+                          "evidence_window_ms": evidence["window_ms"], "successful_samples": 3,
+                          "fake_notices": first_notices + after_restart, "final_health": "UP",
+                          "off_host_monitoring": "DISABLED"}), flush=True)
 
     def test_reload_admits_whole_pair_at_boundary_and_restarts_recovery_after_rebinding(self):
         self.add_service_routes()

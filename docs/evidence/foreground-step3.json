@@ -1,0 +1,56 @@
+{
+  "revision": "PULSE-DESIGN-20261125-R7",
+  "design_manifest_sha256": "66f7b7a764eef4c942ae952449f89782959548b1a00788249cfe58d26948429f",
+  "runtime_commit": "0570ac59ebfe020729e09c866aedb9814dd9aa0a",
+  "scope": "Step 3 foreground process restart during a controlled outage with heartbeats disabled and the in-process fake primary.",
+  "files": {
+    "requirements.txt": "9020dcfbb964b5656c83d2aae97f4b85bfd29417fc3399f8284d48cb9b8da94a",
+    "scripts/pulse": "19c5e5e8721a333462e822bbc5be22d976d728da62bad02ea890aa13f84c30af",
+    "src/pulse_monitor/__init__.py": "55c8070f1360e42372db6e71f9d1ec861fa3446a7f181c3889cd88aa26d850d0",
+    "src/pulse_monitor/artifacts.py": "d61f61bb0d5d8b1805a976e843bc97ea07c0a9c6ac4f5cce68e28b562620e973",
+    "src/pulse_monitor/cli.py": "52db8a8637403f6482675360ebb1b01082d5563304f0aa33a42bc4015ed85c2b",
+    "src/pulse_monitor/config.py": "ed0a33ff63ca53be6f9adc381b64ca0afcfeefc81b62726be1b42d9bccfca7e1",
+    "src/pulse_monitor/config_reload.py": "8ee8105c3aea9d205a64d19ec2bcead9ce0d6a23fcfbad8697b768da9597bb0c",
+    "src/pulse_monitor/delivery.py": "052f4f30714d2e94d5194c38e111b73f33512774a22c965ca71d3b7543be9817",
+    "src/pulse_monitor/demo.py": "eace04ffddf2e596b60b7f0d4bf3e119efd74d56ad1fa8323c0648de5f90769a",
+    "src/pulse_monitor/engine.py": "0ee0068fecae3ed6d8803de3c89b666fac83e62b0621672fe5bdeb460c7c462f",
+    "src/pulse_monitor/evaluation.py": "982a217f51481ad0a2b95b8a821e9574424f74aa6a700d70e99acdd3ce1ffc98",
+    "src/pulse_monitor/probe_worker.py": "a09514eae77ea43ca58453d51a9a72baca0481a6cb9307896ef0744f5bf8145c",
+    "src/pulse_monitor/probes.py": "dee841db8948cbccb504138a1d6fe9d493505f27f45df06b258b999d1f3f2de0",
+    "tests/test_config.py": "1e00ace3c46b59847f2fe563208fe8cbdd9b5c1666f930e2b20b6d1314ba0cca",
+    "tests/test_engine.py": "6ea89db8af2dbddc93c12851e192cfb5acb447c13d6018b376876df9117d5b02",
+    "tests/test_evaluation.py": "1f29aa589b01eb260536ba0bc3e978f1d1fb08e787d1e365fcc3071d8db43a5b",
+    "tests/test_foreground.py": "9d824598252fb22233449bf708978ed12c49560f094a7ca432bc26625d89e6ee",
+    "tests/test_monitor.py": "939e53ccb904b12c6f413f7085015bfed768e5608d9f40565f9c91d1c755a7a3"
+  },
+  "verification": {
+    "system": "Darwin",
+    "python": "3.12.14",
+    "jsonschema": "4.26.0",
+    "unittest_passed": 70,
+    "restart_test_command": "PYTHONPATH=src python3 -B -W error::ResourceWarning -m unittest discover -s tests -p test_foreground.py -k foreground_process_restart -v",
+    "poll_interval_ms": 2000,
+    "evidence_source": "Temporary Spine and route files plus isolated systemd and kernel status fixtures. Both foreground invocations used real wall and monotonic clocks and the same private SQLite store.",
+    "restart_trial": {
+      "case": "foreground_process_restart",
+      "episode_count": 1,
+      "monitor_boots": 2,
+      "evidence_window_ms": 60021,
+      "successful_samples": 3,
+      "fake_notices": [
+        "OPEN",
+        "RESOLVED"
+      ],
+      "final_health": "UP",
+      "off_host_monitoring": "DISABLED",
+      "first_stop": "SIGTERM",
+      "partial_after_restart": "A_AVAILABLE_B_UNAVAILABLE",
+      "opening_notice_attempts": 1,
+      "resolution_notice_attempts": 1,
+      "fake_receipts": [
+        "ACCEPTED",
+        "ACCEPTED"
+      ]
+    }
+  }
+}
