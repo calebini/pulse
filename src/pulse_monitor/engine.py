@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 import uuid
 
+from . import conditions
 from .delivery import DELIVERY_SCHEMA, Claim, Delivery, FakePrimaryTransport, digest, encode, revision, timestamp
 
 
@@ -170,8 +171,8 @@ class Engine:
             self.delivery.retain_policy(policy)
             config_digest = revision(config)
             if not self.db.execute("SELECT 1 FROM inventories WHERE config_digest=?", (config_digest,)).fetchone():
-                bindings = [{"check_id": b["check_id"], "profile_id": b["profile_id"], "digest": digest(encode(b))}
-                            for b in config["source_bindings"]]
+                bindings = [{**{k: b[k] for k in ("check_id", "profile_id", "unit_name") if k in b},
+                             "digest": digest(encode(b))} for b in config["source_bindings"]]
                 self.db.execute("INSERT INTO inventories VALUES (?,?,?)",
                                 (config_digest, encode(config["service_routes"]), encode(bindings)))
             self.db.execute(
@@ -179,7 +180,7 @@ class Engine:
                 "VALUES (?,?,?,?,?,?,?,?,?)",
                 (boot_id, seq, snapshot["id"], mono, at, inputs, encode(snapshot), encode(assessments), encode(probes)))
             result = self._apply(config, policy, snapshot, assessments, progress, sorted(set(required_sources)),
-                                 binding_digest, at, mono, boot_id)
+                                 binding_digest, at, mono, boot_id, probes)
             committed = dict(snapshot)
             if result is not None:
                 committed["operational"] = result["operational"]
@@ -217,14 +218,17 @@ class Engine:
                          encode(evidence) if evidence else None, encode(inventory),
                          snapshot["provenance"]["config_digest"]))
 
-    def _apply(self, config, policy, snapshot, assessments, progress, sources, identity, now, mono, boot):
+    def _apply(self, config, policy, snapshot, assessments, progress, sources, identity, now, mono, boot, probes):
         host, service = snapshot["host_id"], snapshot["service_id"]
-        # The first implementation tracks a service-wide semantic condition.
+        # Keep the existing service-wide fingerprint and notification budget for every contributor.
         fp = digest(f"pulse-fp-v1\n{host}\n{service}\nsemantic\n{service}")
         head = self.db.execute("SELECT e.* FROM heads h JOIN episodes e USING(episode_id) WHERE h.fingerprint=?",
                                (fp,)).fetchone()
         episode = dict(head) if head else None
         severity = _severity(snapshot)
+        samples = conditions.observations(config["source_bindings"], probes, assessments, snapshot)
+        if severity is None and any(status == "FAILING" for status, *_ in samples.values()):
+            severity = "LOW"
         if severity is None and (not episode or episode["state"] == "RESOLVED"):
             return None
         new = not episode
@@ -237,6 +241,12 @@ class Engine:
         if new:
             episode = self._new(fp, snapshot, severity, now)
         context = json.loads(episode["context"])
+        previous_conditions = context.get("conditions")
+        if previous_conditions is None:
+            previous_conditions = [] if new else conditions.retained(self.db, episode["episode_id"])
+        contributors = conditions.merge(previous_conditions, samples, snapshot)
+        context["conditions"] = contributors
+        episode["context"] = encode(context)  # Routing evaluates the same contributors as this transition.
         state, eid = episode["state"], episode["episode_id"]
         gap_budget = (config["poll_interval_ms"] + config["cycle_deadline_ms"]) / 1000
         missed = ("last_mono" in context and
@@ -252,7 +262,8 @@ class Engine:
                         if a["subject"] == "service" for r in a["routes"]}
         if snapshot["liveness"] == "DEAD":
             context["process_implicated"] = True
-        satisfactory = (severity is None and affected and affected == set(by_id)
+        satisfactory = (severity is None and all(c["status"] == "SATISFACTORY" for c in contributors)
+                        and affected and affected == set(by_id)
                         and all(route_health.get(rid) == "AVAILABLE" for rid in affected)
                         and (not context.get("process_implicated") or snapshot["liveness"] == "ALIVE")
                         and "CLOCK_UNTRUSTED" not in snapshot["reason_codes"]
@@ -302,6 +313,11 @@ class Engine:
                 if rank[episode["severity"]] > rank[previous_severity] or newly_sustained:
                     kind = "ESCALATE"
                     slot = 2 if newly_sustained else rank[episode["severity"]]
+            if episode["state"] == "OPEN":
+                previous_peak = context.get("peak_rank")
+                if kind == "ESCALATE" and not newly_sustained and previous_peak is not None and slot <= previous_peak:
+                    kind = None
+                context["peak_rank"] = max(previous_peak or 0, rank[episode["severity"]])
             if kind:
                 self.delivery.route_event(episode, policy, now, boot, mono, kind, slot)
         elif state == "PENDING":
@@ -309,6 +325,10 @@ class Engine:
             self._transition(episode, "RESOLVED", "PENDING_CLEARED", snapshot, now, inv)
             changed = True
         else:
+            # A changed participating non-route binding needs fresh witnesses too.
+            gates = [(c["condition_class"], c["scope_id"], c["binding"]) for c in contributors if c["binding"]]
+            if gates:
+                identity = digest(encode([identity, gates]))
             evidence, valid = self._witness(episode, context, snapshot, progress, sources,
                                             identity, now, mono, boot, config["recovery_window_ms"])
             if evidence:
@@ -330,6 +350,15 @@ class Engine:
                     changed = True
         if episode["state"] in {"OPEN","RECOVERING"} and context["policy"] != revision(policy) and context["policy"]:
             self.delivery.status(episode, policy, now, boot, mono)
+        if episode["state"] == "OPEN":
+            if state != "OPEN" or missed or context.get("boot") != boot:
+                context["update_baseline"] = mono
+            baseline = context.setdefault("update_baseline", mono)
+            if "CLOCK_UNTRUSTED" not in snapshot["reason_codes"]:
+                self.delivery.periodic(episode, policy, now, boot, mono, baseline)
+        if episode["state"] == "RESOLVED":
+            for c in contributors:
+                c["verified"] = True
         if changed:
             context["changed_mono"] = mono
             context["changed_boot"] = boot

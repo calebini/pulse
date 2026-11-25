@@ -1,0 +1,165 @@
+{
+  "revision": "PULSE-DESIGN-20261125-R7",
+  "milestone": "Local standalone Monitor before production integration",
+  "base_commit": "d4860b61ca07acfac60d250aeb479ca69ae3d257",
+  "decision": "Group overlapping conditions for one host and service under the existing episode fingerprint. Each eligible route gets one opening and resolutions use verified revisions and reached, currently authorized bindings.",
+  "profile": {
+    "heartbeat_enabled": false,
+    "primary": "fake-primary-v1"
+  },
+  "two_destination_cli_trial": {
+    "phases": [
+      {
+        "stage": "worker_and_routes_down",
+        "episode_id": "920f74f2-7cab-4f6b-9fba-eeb77e7807a3",
+        "state": "OPEN",
+        "process": "FAILING",
+        "route_b": "FAILING",
+        "fake_calls_this_invocation": [
+          "OPEN",
+          "OPEN"
+        ]
+      },
+      {
+        "stage": "worker_back_route_b_down",
+        "episode_id": "920f74f2-7cab-4f6b-9fba-eeb77e7807a3",
+        "state": "OPEN",
+        "process": "SATISFACTORY",
+        "route_b": "FAILING",
+        "fake_calls_this_invocation": []
+      },
+      {
+        "stage": "both_routes_recovered",
+        "episode_id": "920f74f2-7cab-4f6b-9fba-eeb77e7807a3",
+        "state": "RESOLVED",
+        "process": "SATISFACTORY",
+        "route_b": "SATISFACTORY",
+        "fake_calls_this_invocation": [
+          "RESOLVED",
+          "RESOLVED"
+        ]
+      }
+    ],
+    "notices": [
+      [
+        "family-primary",
+        "OPEN"
+      ],
+      [
+        "family-primary",
+        "RESOLVED"
+      ],
+      [
+        "operator-primary",
+        "OPEN"
+      ],
+      [
+        "operator-primary",
+        "RESOLVED"
+      ]
+    ],
+    "coverage": "DISABLED"
+  },
+  "local_checks": {
+    "grouping": "Read-only CLI against an active foreground writer and a three-invocation replay. Inspect condition states, hold an open episode across partial recovery, and verify notice identity for one or two approved destinations.",
+    "classification": "Semantic failure, known route impact, evidence gaps, independent worker and gateway process state, low host storage, rejected config reload, and structured integration failure with exit zero. Fake source files and OS probe fixtures exercise foreground adapters.",
+    "recovery": "Complete route inventory, binding change, clock and evidence continuity, three advancing witnesses across at least 60 seconds, restart and late receipts.",
+    "durability": "Duplicate input, transactional rollback, in-flight restart, queue saturation, SQLite busy/corrupt/full, archive pruning and interrupted publication, retention fence and read-only reference resolution.",
+    "noise": "Ten thousand stationary outage polls, persisted update intervals and caps, condition-scoped suppression with overlapping faults, one status per route, and finite safe retries.",
+    "privacy": "Rejected producer sentinel absent from committed SQLite rows, MC04 files and CLI incident details."
+  },
+  "qualification_gates": [
+    "Target Linux host and producer qualification",
+    "Live OpenClaw sender and authorized destinations",
+    "Production supervision, release conformance and operator usefulness trials",
+    "Deadman and off-host coverage deferred"
+  ],
+  "runtime_and_test_sha256": {
+    "requirements.txt": "9020dcfbb964b5656c83d2aae97f4b85bfd29417fc3399f8284d48cb9b8da94a",
+    "scripts/pulse": "19c5e5e8721a333462e822bbc5be22d976d728da62bad02ea890aa13f84c30af",
+    "src/pulse_monitor/__init__.py": "55c8070f1360e42372db6e71f9d1ec861fa3446a7f181c3889cd88aa26d850d0",
+    "src/pulse_monitor/artifacts.py": "0d0b486240ae1765ecd809c73cd33a1102c5a73f4d02dab430a354bcacb81d41",
+    "src/pulse_monitor/cli.py": "8678d83bba3bd0245fcc7576c57382968f923619a9f9afbdc5c1f93635264e46",
+    "src/pulse_monitor/conditions.py": "9955fa8d15fb079123e58bdb78831287bd094b882c9d5a53d8d2a38bce457569",
+    "src/pulse_monitor/config.py": "78ae02eef11a31e86d40ff4008991855fdc78db886daa20c7adc2b8f092ef25c",
+    "src/pulse_monitor/config_reload.py": "8ee8105c3aea9d205a64d19ec2bcead9ce0d6a23fcfbad8697b768da9597bb0c",
+    "src/pulse_monitor/delivery.py": "3d9ba55750b6f6ede622ce51dfe4da1d8ae7266ce711289c3ce35a24f2af995b",
+    "src/pulse_monitor/demo.py": "eace04ffddf2e596b60b7f0d4bf3e119efd74d56ad1fa8323c0648de5f90769a",
+    "src/pulse_monitor/engine.py": "8af224bcd229ac50ac56f80e81c0aa067b7e35486878dbbf5dd9c8815dbfc8b9",
+    "src/pulse_monitor/evaluation.py": "c1f2a6e092bc530657569dde01f2ca412c400ec9ba41db6d0cde81ffe736099f",
+    "src/pulse_monitor/inspection.py": "b9d8311ced19294f3e330f12939180434d2d151900caee1b95bd724aacfb31f2",
+    "src/pulse_monitor/probe_worker.py": "4bcedef920cd2b7d963cf591fd6249aacdccb237d072549b8eece56187d85a75",
+    "src/pulse_monitor/probes.py": "47c30e4651c51a32a9229263071a890f505586c1d68ba97a05eae2223cd338c4",
+    "src/pulse_monitor/retention.py": "70935b631cf530d24f0ab62225d68c6108dbfb8932afe0298ff9b0eac7691cc3",
+    "tests/test_config.py": "1e00ace3c46b59847f2fe563208fe8cbdd9b5c1666f930e2b20b6d1314ba0cca",
+    "tests/test_engine.py": "c627efcccedeaaa4319900939333d870f13a130e522d2c165c0b569cff6384cb",
+    "tests/test_evaluation.py": "bf2724f5dde92327298cd839925cecb91ceed0fb7f0fbf4a5d1a104ae84a652f",
+    "tests/test_foreground.py": "6e4eaa6bbe478b7e52a0bc5d6f8719650ae4f720f093e827715d3da7c75e52a9",
+    "tests/test_monitor.py": "a703c8bf89f45a21a24639e6591740d45ef5fa7d31f14abf3580f04c3e343919"
+  },
+  "verification": {
+    "command": "PYTHONPATH=src python3 -B -W error::ResourceWarning -m unittest discover -s tests -v",
+    "tests_passed": 92,
+    "foreground_trials": [
+      {
+        "case": "foreground_process_restart",
+        "episode_count": 1,
+        "monitor_boots": 2,
+        "evidence_window_ms": 60002,
+        "successful_samples": 3,
+        "fake_notices": [
+          "OPEN",
+          "RESOLVED"
+        ],
+        "final_health": "UP",
+        "off_host_monitoring": "DISABLED"
+      },
+      {
+        "case": "overlapping_worker_and_route",
+        "episodes": 1,
+        "poll_interval_ms": 5000,
+        "polls": [
+          {
+            "sequence": 2,
+            "incident": "OPEN",
+            "worker": "FAILING",
+            "route_b": "FAILING",
+            "fake_notices_to_date": [
+              "OPEN"
+            ]
+          },
+          {
+            "sequence": 17,
+            "incident": "OPEN",
+            "worker": "SATISFACTORY",
+            "route_b": "FAILING",
+            "fake_notices_to_date": [
+              "OPEN"
+            ]
+          },
+          {
+            "sequence": 18,
+            "incident": "RECOVERING",
+            "worker": "SATISFACTORY",
+            "route_b": "SATISFACTORY",
+            "fake_notices_to_date": [
+              "OPEN"
+            ]
+          },
+          {
+            "sequence": 30,
+            "incident": "RESOLVED",
+            "worker": "SATISFACTORY",
+            "route_b": "SATISFACTORY",
+            "fake_notices_to_date": [
+              "OPEN",
+              "RESOLVED"
+            ]
+          }
+        ]
+      }
+    ],
+    "offline_spec_check": "PASS",
+    "ratified_file_hashes_verified": 214
+  }
+}

@@ -1,7 +1,7 @@
 """Classify standalone observations without opening any source locators."""
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 
@@ -10,7 +10,9 @@ from .config import ConfigError, validate_contract
 
 SEMANTIC = "spine-tickerd-legacy-1"
 ASSESSMENT = "service-route-assessment-v1"
-NATIVE = {"systemd-show-1": "SYSTEMD", "tcp-reachability-1": "TCP", "kernel-clock-1": "KERNEL"}
+INTEGRATION = "integration-result-v1"
+NATIVE = {"systemd-show-1": "SYSTEMD", "tcp-reachability-1": "TCP", "kernel-clock-1": "KERNEL",
+          "statvfs-1": "INTERNAL"}
 STAGES = ("scheduling", "dispatch", "provider")
 SOURCE_MAX_AGE_MS = 30_000
 ASSESSMENT_PUBLISHERS = {"SYNTHETIC": "spec-fixture-v1", "OBSERVED": "service-route-assessment-v1"}
@@ -188,6 +190,24 @@ def _assessment(raw, now, host_id, service_id, route_id, *, basis):
     return result
 
 
+def _integration(raw, binding, now, basis):
+    validate_contract(raw, "integration-result")
+    p = raw["provenance"]
+    expected = _parse(binding["expected_at"])
+    completed = _parse(raw["completed_at"])
+    if (raw["integration_id"] != binding["check_id"].split(".", 1)[1]
+            or _parse(raw["expected_at"]) != expected or completed < expected
+            or p["basis"] != basis or (basis == "OBSERVED" and
+                (p["component"] != "producer" or p["build_id"] != INTEGRATION))):
+        return _gap("INTEGRATION_SCOPE_INVALID")
+    gap = _age_gap(now, raw["completed_at"], 86400000)
+    if gap or completed > now:
+        return gap or _gap("SOURCE_TIME_FUTURE")
+    outcome = {"SUCCESS": "PASS", "FAILURE": "FAIL", "UNKNOWN": "UNKNOWN"}[raw["semantic_outcome"]]
+    return {"outcome": outcome, "reason_code": "INTEGRATION_" + raw["semantic_outcome"],
+            "quality": "FRESH", "source_time": raw["completed_at"], "evidence_refs": [raw["id"]]}
+
+
 def _native(raw, now, binding, host_id, service_id, config_digest):
     validate_contract(raw, "probe-result")
     if (raw["check_id"] != binding["check_id"] or raw["host_id"] != host_id
@@ -221,6 +241,11 @@ def _native(raw, now, binding, host_id, service_id, config_digest):
             return _gap("LIVENESS_INCONSISTENT")
     elif "liveness" in raw:
         return _gap("PROBE_CLAIM_OUT_OF_SCOPE")
+    if binding["profile_id"] == "statvfs-1":
+        allowed = {"STORAGE_OK": "PASS", "STORAGE_LOW": "FAIL", "STORAGE_CRITICAL": "FAIL"}
+        if allowed.get(raw["reason_code"]) != outcome:
+            return _gap("STORAGE_SAMPLE_INVALID")
+        result["reason_code"] = raw["reason_code"]
     if (binding["profile_id"] == "tcp-reachability-1" and binding["check_id"] == "gateway.ready"
             and outcome == "PASS"):
         result.update(outcome="UNKNOWN", reason_code="GATEWAY_SEMANTICS_UNOBSERVED")
@@ -239,6 +264,8 @@ def _observe(binding, raw, now, host, service, route, config_digest):
             result = _semantic(raw, now)
         elif profile == ASSESSMENT and kind == "FILE" and route:
             result = _assessment(raw, now, host, service, route, basis="SYNTHETIC")
+        elif profile == INTEGRATION and kind == "FILE":
+            result = _integration(raw, binding, now, "SYNTHETIC")
         elif NATIVE.get(profile) == kind:
             result = _native(raw, now, binding, host, service, config_digest)
         else:
@@ -261,6 +288,8 @@ def _host_observe(binding, sample, now, host, service, route):
         try:
             if profile == SEMANTIC:
                 source = _semantic(sample.record, now)
+            elif profile == INTEGRATION:
+                source = _integration(sample.record, binding, now, "OBSERVED")
             elif profile == ASSESSMENT and route is not None:
                 source = _assessment(sample.record, now, host, service, route, basis="OBSERVED")
             else:
@@ -328,7 +357,7 @@ def _dimension(probes, key, negative, positive):
 def evaluate_cycle(config: dict, policy: dict, observations: dict, *, now: datetime,
                    boot_id: str, sequence: int, config_digest: str, clock: ObservationClock | None = None,
                    offset_ms: int | None = None, observed: bool = False,
-                   missed_cycles: int = 0) -> Evaluation:
+                   missed_cycles: int = 0, config_rejected: bool = False) -> Evaluation:
     """Evaluate one cycle of an admitted standalone configuration.
 
     Replay inputs are source records or scoped synthetic MC01. Foreground inputs
@@ -375,7 +404,14 @@ def evaluate_cycle(config: dict, policy: dict, observations: dict, *, now: datet
                 if probe["outcome"] == "PASS":
                     probe.update(_gap("CLOCK_UNTRUSTED"))
     for check, probe in probes.items():
-        if bindings[check]["profile_id"] not in (SEMANTIC, ASSESSMENT):
+        binding = bindings[check]
+        if binding["profile_id"] == INTEGRATION and probe["reason_code"] == "EVIDENCE_MISSING":
+            due = _parse(binding["expected_at"]) + timedelta(seconds=binding["grace_seconds"])
+            if clock_trusted:
+                probe["reason_code"] = "INTEGRATION_NOT_DUE" if now < due else "EXPECTED_RESULT_MISSING"
+            else:
+                probe["reason_code"] = "INTEGRATION_EXPECTATION_UNCERTAIN"
+        if binding["profile_id"] not in (SEMANTIC, ASSESSMENT, INTEGRATION):
             continue
         usable = clock.source_usable(check, probe, now) if clock is not None else clock_trusted
         if not usable and probe["quality"] == "FRESH":
@@ -391,11 +427,11 @@ def evaluate_cycle(config: dict, policy: dict, observations: dict, *, now: datet
     fatal = [p for p in semantic if p.get("producer_state") == "DOWN"]
     readiness = _dimension([p for p in semantic if p["required"]], "readiness", "NOT_READY", "READY")
     liveness = _dimension(processes, "liveness", "DEAD", "ALIVE")
-    required = [p for p in results if p["required"]]
+    required = [p for p in results if p["required"] and p["reason_code"] != "INTEGRATION_NOT_DUE"]
     unsatisfactory = [p for p in required if p["outcome"] != "PASS"]
     if fatal or liveness == "DEAD":
         operational = "DOWN"
-    elif unsatisfactory or readiness != "READY" or liveness != "ALIVE" or not clock_trusted:
+    elif config_rejected or unsatisfactory or readiness != "READY" or liveness != "ALIVE" or not clock_trusted:
         operational = "DEGRADED"
     else:
         operational = "UP"
@@ -412,7 +448,7 @@ def evaluate_cycle(config: dict, policy: dict, observations: dict, *, now: datet
                           "evidence_refs": refs}
             validate_contract(assessment, "delivery-capability")
             assessments.append(assessment)
-    reasons = set()
+    reasons = {"CONFIG_RELOAD_REJECTED"} if config_rejected else set()
     if not clock_trusted:
         reasons.add("CLOCK_UNTRUSTED")
     if missed_cycles:

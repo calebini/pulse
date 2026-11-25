@@ -180,6 +180,12 @@ class ForegroundMonitor(unittest.TestCase):
         self.assertEqual([(r["sequence"], r["fake_attempts"]) for r in reports if r["fake_attempts"]],
                          [(2, ["OPEN"]), (30, ["RESOLVED"])])
         self.assertTrue(all(r["health"] == "RECOVERING" for r in reports[17:29]))
+        cli = [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "scripts/pulse"), "inspect"]
+        for operation in ("incidents", "outbox"):
+            output = subprocess.check_output([*cli, operation, "--config", str(self.config_path), "--json"])
+            page = json.loads(output)
+            self.assertEqual((page["result"], page["provenance"]["basis"]), ("OK", "OBSERVED"))
+            self.assertTrue(page["record_refs"])
         with sqlite3.connect(self.state / "pulse.sqlite") as db:
             assessments, probes = db.execute("SELECT assessments, probes FROM evaluations WHERE seq=17").fetchone()
             evidence, = db.execute("SELECT evidence FROM transitions WHERE state='RESOLVED'").fetchone()
@@ -358,7 +364,7 @@ class ForegroundMonitor(unittest.TestCase):
             self.write(new_path, self.route_record("reminders-b", self.stamp(clock.now(timezone.utc) + timedelta(seconds=5)),
                                                    f"new-{sequence + 1}"))
 
-        self.run_on_clock(clock, 18, report)
+        self.run_on_clock(clock, 21, report)
         self.assertEqual([r["config_reload"]["status"] for r in reports[:9]],
                          ["STARTUP", "UNCHANGED", "UNCHANGED", "REJECTED", "REJECTED",
                           "APPLIED", "REJECTED", "REJECTED", "UNCHANGED"])
@@ -369,14 +375,14 @@ class ForegroundMonitor(unittest.TestCase):
         self.assertTrue(all(r["config_digest"] == applied_digest for r in reports[5:]))
         self.assertTrue(all(r["off_host_monitoring"] == "DISABLED" for r in reports))
         self.assertEqual([(r["sequence"], r["fake_attempts"]) for r in reports if r["fake_attempts"]],
-                         [(2, ["OPEN"]), (18, ["RESOLVED"])])
+                         [(2, ["OPEN"]), (21, ["RESOLVED"])])
         with sqlite3.connect(self.state / "pulse.sqlite") as db:
             old, new = [json.loads(row[0]) for row in db.execute("SELECT probes FROM evaluations WHERE seq IN (5,6) ORDER BY seq")]
             evidence, = db.execute("SELECT evidence FROM transitions WHERE state='RESOLVED'").fetchone()
         for probes, path_id in ((old, "5"), (new, "new-6")):
             route = next(p for p in probes if p["check_id"] == "service.delivery-b")
             self.assertEqual(route["evidence_refs"], [f"assessment:reminders-b:{path_id}"])
-        self.assertEqual([int(ref.rsplit(":", 1)[-1]) for ref in json.loads(evidence)["snapshot_refs"]], [6, 7, 18])
+        self.assertEqual([int(ref.rsplit(":", 1)[-1]) for ref in json.loads(evidence)["snapshot_refs"]], [9, 10, 21])
 
     def test_policy_replaced_during_poll_fences_fake_dispatch(self):
         clock = PollClock()
@@ -611,6 +617,144 @@ class ForegroundMonitor(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 foreground(self.config_path, bootstrap=True, stop=Event(), report=lambda _: None, cycle_limit=1)
         self.assertFalse(self.state.exists())
+
+    def test_storage_probe_uses_both_admitted_roots_and_preserves_service_capability(self):
+        self.add_service_routes()
+        binding = {"check_id": "host.storage", "profile_id": "statvfs-1", "source_kind": "INTERNAL", "required": True}
+        self.config["source_bindings"].append(binding)
+        self.write(self.config_path, self.config)
+        available = iter([1024**3, 1024**3 - 1, 256 * 1024**2, 256 * 1024**2 - 1])
+        def adapter(source):
+            if source["check_id"] == "host.storage":
+                argv = command(source)
+                self.assertEqual(argv[-2:], [self.config["state_dir"], self.config["artifact_root"]])
+                return child("print(" + repr(json.dumps({"available_bytes": next(available)})) + ")")
+            return self.fixture_command(source)
+        clock = PollClock()
+        self.publish_cycle(clock, 1)
+        reports = []
+        def report(cycle):
+            reports.append(cycle)
+            self.publish_cycle(clock, cycle["sequence"] + 1, advance=5)
+        self.run_on_clock(clock, 4, report, probes=HostProbes(command_for=adapter))
+        codes = [next(p["reason_code"] for p in cycle["probes"] if p["check_id"] == "host.storage")
+                 for cycle in reports]
+        self.assertEqual(codes, ["STORAGE_OK", "STORAGE_LOW", "STORAGE_LOW", "STORAGE_CRITICAL"])
+        self.assertEqual(reports[-1]["service_delivery"], "AVAILABLE")
+        self.assertEqual(reports[-1]["off_host_monitoring"], "DISABLED")
+        from pulse_monitor.probe_worker import storage
+        roots = [self.config["state_dir"], self.config["artifact_root"]]
+        self.assertGreaterEqual(storage(roots)["available_bytes"], 0)
+        self.assertEqual(storage([*roots, self.state / "missing"]), {"reason_code": "STORAGE_UNAVAILABLE"})
+
+    def test_one_service_incident_for_worker_and_delivery_outage(self):
+        self.add_service_routes()
+        clock = PollClock()
+        notices, inspections = [], {}
+        sequence = 1
+
+        def publish(n, advance):
+            self.publish_cycle(clock, n, advance=advance)
+            if n < 18:
+                path = self.route_paths["reminders-b"]
+                record = json.loads(path.read_bytes())
+                record["capability"] = record["routes"][0]["capability"] = "UNAVAILABLE"
+                self.write(path, record)
+
+        def adapter(b):
+            if b["source_kind"] == "SYSTEMD" and sequence <= 2:
+                return child(f"print({PROCESS.replace('ActiveState=active', 'ActiveState=failed')!r}, end='')")
+            return self.fixture_command(b)
+
+        def inspect(*args):
+            script = Path(__file__).resolve().parents[1] / "scripts/pulse"
+            return json.loads(subprocess.check_output(
+                [sys.executable, "-B", str(script), "inspect", "incidents", "--config", self.config_path, *args]))
+
+        def report(cycle):
+            nonlocal sequence
+            notices.extend(cycle["fake_attempts"])
+            if sequence in (2, 17, 18, 30):
+                ref, = inspect("--json")["record_refs"]
+                record = inspect("--show", ref)["record"]
+                states = {(c["condition_class"], c["scope_id"]): c["status"] for c in record["conditions"]}
+                inspections[sequence] = (ref, record["state"], states["process", "spine.process"],
+                                         states["delivery", "reminders-b"], list(notices))
+            sequence += 1
+            publish(sequence, 5)
+
+        publish(1, 0)
+        self.run_on_clock(clock, 31, report, probes=HostProbes(command_for=adapter))
+        self.assertEqual(len({item[0] for item in inspections.values()}), 1)
+        self.assertEqual(inspections[2][1:], ("OPEN", "FAILING", "FAILING", ["OPEN"]))
+        self.assertEqual(inspections[17][1:], ("OPEN", "SATISFACTORY", "FAILING", ["OPEN"]))
+        self.assertEqual(inspections[18][1:], ("RECOVERING", "SATISFACTORY", "SATISFACTORY", ["OPEN"]))
+        self.assertEqual(inspections[30][1:], ("RESOLVED", "SATISFACTORY", "SATISFACTORY", ["OPEN", "RESOLVED"]))
+        self.assertEqual(notices, ["OPEN", "RESOLVED"])
+        print(json.dumps({"case": "overlapping_worker_and_route", "episodes": 1,
+                          "poll_interval_ms": self.config["poll_interval_ms"],
+                          "polls": [{"sequence": n, "incident": row[1], "worker": row[2],
+                                     "route_b": row[3], "fake_notices_to_date": row[4]}
+                                    for n, row in inspections.items()]}))
+
+    def test_storage_gateway_and_integration_failures_share_one_low_impact_incident(self):
+        self.add_service_routes()
+        clock = PollClock()
+        stamp = self.stamp(clock.now(timezone.utc))
+        path = self.source.parent / "agenda-result.json"
+        self.config["source_bindings"].extend([
+            {"check_id": "host.storage", "profile_id": "statvfs-1", "source_kind": "INTERNAL", "required": True},
+            {"check_id": "gateway.process", "profile_id": "systemd-show-1", "source_kind": "SYSTEMD",
+             "unit_name": "openclaw-gateway.service", "required": True},
+            {"check_id": "integration.daily-agenda", "profile_id": "integration-result-v1", "source_kind": "FILE",
+             "source_path": str(path), "expected_at": stamp, "grace_seconds": 5, "required": True}])
+        self.write(self.config_path, self.config)
+        result = example("integration-result")
+        result["provenance"].update(component="producer", build_id="integration-result-v1", basis="OBSERVED")
+        result.update(expected_at=stamp, completed_at=stamp, created_at=stamp)
+        self.write(path, result)
+        self.publish_cycle(clock, 1)
+        def adapter(b):
+            if b["check_id"] == "host.storage":
+                return child("print(" + repr('{"available_bytes": 1000}') + ")")
+            if b["check_id"] == "gateway.process":
+                self.assertEqual(command(b)[-1], "openclaw-gateway.service")
+                return child(f"print({PROCESS.replace('ActiveState=active', 'ActiveState=failed')!r}, end='')")
+            return self.fixture_command(b)
+        reports = []
+        def report(cycle):
+            reports.append(cycle)
+            self.publish_cycle(clock, cycle["sequence"] + 1, advance=5)
+        self.run_on_clock(clock, 4, report, probes=HostProbes(command_for=adapter))
+        args = [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "scripts/pulse"),
+                "inspect", "incidents", "--config", self.config_path]
+        ref, = json.loads(subprocess.check_output(args))["record_refs"]
+        row = json.loads(subprocess.check_output([*args, "--show", ref]))["record"]
+        failures = {c["condition_class"]: c["reason_code"] for c in row["conditions"] if c["status"] == "FAILING"}
+        self.assertEqual(failures, {"gateway": "PROCESS_INACTIVE", "storage": "STORAGE_CRITICAL",
+                                    "integration": "INTEGRATION_FAILURE"})
+        self.assertEqual(row["severity"], "LOW")
+        self.assertEqual((reports[-1]["liveness"], reports[-1]["service_delivery"]), ("ALIVE", "AVAILABLE"))
+        self.assertEqual([n for r in reports for n in r["fake_attempts"]], ["OPEN"])
+
+    def test_tcp_gateway_connection_is_scoped_to_loopback_and_sends_no_payload(self):
+        from pulse_monitor.probe_worker import loopback_connect
+        from types import SimpleNamespace
+        for name, outcome in (("gateway.ready", "UNKNOWN"), ("gateway.reachable", "PASS")):
+            b = {"check_id": name, "profile_id": "tcp-reachability-1", "endpoint": "tcp://localhost:9876"}
+            self.assertEqual(command(b)[-2:], ["loopback-connect", "9876"])
+            with patch("socket.socket") as socket_factory:
+                sock = socket_factory.return_value.__enter__.return_value
+                result = loopback_connect("9876")
+                sock.connect.assert_called_once_with(("127.0.0.1", 9876))
+                sock.send.assert_not_called()
+                sock.sendall.assert_not_called()
+            probe = SimpleNamespace(binding=b, output=json.dumps(result).encode())
+            self.assertEqual(HostProbes()._result(probe, 0, 0).outcome, outcome)
+        with patch("socket.socket") as socket_factory:
+            socket_factory.return_value.__enter__.return_value.connect.side_effect = ConnectionRefusedError()
+            probe.output = json.dumps(loopback_connect("9876")).encode()
+        self.assertEqual(HostProbes()._result(probe, 0, 0).reason_code, "GATEWAY_UNREACHABLE")
 
 
 if __name__ == "__main__":

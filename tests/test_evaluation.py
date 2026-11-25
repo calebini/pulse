@@ -246,6 +246,31 @@ class EvaluationTests(unittest.TestCase):
             cycle = self.cycle(now=NOW + timedelta(seconds=i), clock=clock, offset_ms=i * 1000)
             self.assertEqual(cap, cycle.assessments[0]["routes"][0]["capability"])
 
+    def test_expected_integration_result_is_scoped_and_does_not_establish_route_delivery(self):
+        check = "integration.daily-agenda"
+        self.config["source_bindings"].append({"check_id": check, "source_kind": "FILE",
+            "source_path": "/example/agenda.json", "profile_id": "integration-result-v1",
+            "required": True, "expected_at": STAMP, "grace_seconds": 5})
+        def sample(now):
+            cycle = self.cycle(now=now)
+            return cycle, next(p for p in cycle.results if p["check_id"] == check)
+        early, p = sample(NOW)
+        self.assertEqual((early.snapshot["operational"], p["reason_code"]), ("UP", "INTEGRATION_NOT_DUE"))
+        _, p = sample(NOW + timedelta(seconds=5))
+        self.assertEqual((p["outcome"], p["reason_code"]), ("UNKNOWN", "EXPECTED_RESULT_MISSING"))
+        record = self.obs[check] = example("integration-result")
+        failure, p = sample(NOW)
+        self.assertEqual((p["outcome"], p["reason_code"]), ("FAIL", "INTEGRATION_FAILURE"))
+        self.assertEqual((failure.snapshot["operational"], failure.snapshot["service_delivery"]), ("DEGRADED", "AVAILABLE"))
+        record.update(structured_stdout="SUCCESS", semantic_outcome="SUCCESS")
+        self.obs.pop("service.delivery-b")
+        healthy, p = sample(NOW)
+        self.assertEqual((p["outcome"], healthy.snapshot["service_delivery"]), ("PASS", "PARTIAL"))
+        self.assertNotIn(check, healthy.progress)
+        record["integration_id"] = "another-run"
+        _, p = sample(NOW)
+        self.assertEqual(p["reason_code"], "INTEGRATION_SCOPE_INVALID")
+
 
 if __name__ == "__main__":
     unittest.main()

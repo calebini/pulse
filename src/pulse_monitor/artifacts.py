@@ -80,6 +80,22 @@ def _archive_root(config, mode):
     return root
 
 
+def _check_database(db, *, allow_empty=False):
+    state = db.parent
+    for file in (db, state / "pulse.sqlite-wal", state / "pulse.sqlite-shm"):
+        try:
+            info = file.lstat()
+        except FileNotFoundError:
+            if file == db:
+                raise ConfigError("STORE_MISSING")
+            continue
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
+            raise ConfigError("UNSAFE_STORE_FILE")
+        if file == db and not allow_empty and not info.st_size:
+            raise ConfigError("STORE_EMPTY")
+
+
 @contextmanager
 def writer(config, *, bootstrap, mode="synthetic"):
     state = _absolute_path(config["state_dir"])
@@ -123,18 +139,7 @@ def writer(config, *, bootstrap, mode="synthetic"):
             _sync_dir(state)
         else:
             _store_marker(config, mode)
-        for file in (db, state / "pulse.sqlite-wal", state / "pulse.sqlite-shm"):
-            try:
-                info = file.lstat()
-            except FileNotFoundError:
-                if file == db:
-                    raise ConfigError("STORE_MISSING")
-                continue
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-                    or info.st_mode & 0o077 or info.st_nlink != 1):
-                raise ConfigError("UNSAFE_STORE_FILE")
-            if file == db and not bootstrap and not info.st_size:
-                raise ConfigError("STORE_EMPTY")
+        _check_database(db, allow_empty=bootstrap)
         yield db
     finally:
         os.close(fd)
@@ -143,7 +148,9 @@ def writer(config, *, bootstrap, mode="synthetic"):
 def _relative_generation(health):
     now = datetime.fromisoformat(health["created_at"].replace("Z", "+00:00"))
     name = f"{now:%Y%m%dT%H%M%S%fZ}-{health['boot_id']}-{health['evaluation_sequence']}"
-    return Path("archive", now.strftime("%Y"), now.strftime("%m"), now.strftime("%d"), name)
+    relative = Path("archive", now.strftime("%Y"), now.strftime("%m"), now.strftime("%d"), name)
+    _validate_generation_path(relative)
+    return relative
 
 
 def _artifact(committed):
@@ -194,9 +201,13 @@ def publish(config, committed):
         pointer.unlink(missing_ok=True)
 
 
-def read_generation(root, relative):
+def _validate_generation_path(relative):
     if not re.fullmatch(r"archive/\d{4}/\d{2}/\d{2}/\d{8}T\d{12}Z-[0-9a-f-]{36}-[1-9]\d*", str(relative)):
         raise ConfigError("INVALID_GENERATION_PATH")
+
+
+def read_generation(root, relative):
+    _validate_generation_path(relative)
     directory = _directory(root / relative)
     # Pin one immutable generation, then verify the digest of the exact file bytes.
     data = _bounded_read(directory / "pulse.json", 262144, True)
@@ -212,20 +223,28 @@ def read_generation(root, relative):
     return record
 
 
-def latest(config):
+@contextmanager
+def reader(config):
     state = _directory(_absolute_path(config["state_dir"]))
     modes = [name for name in _STORE_BASIS if (state / f"{name}-store.json").exists()]
     if len(modes) != 1:
         raise ConfigError("STORE_IDENTITY_MISMATCH")
     mode = modes[0]
-    root = _archive_root(config, mode)
+    marker = _store_marker(config, mode)
     db = state / "pulse.sqlite"
-    info = db.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        raise ConfigError("UNSAFE_STORE_FILE")
+    _check_database(db)
     with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=1)) as connection:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        connection.execute("BEGIN")
         if connection.execute("PRAGMA user_version").fetchone()[0] != 1:
             raise ConfigError("UNSUPPORTED_STATE_VERSION")
+        yield connection, mode, marker["store_id"]
+
+
+def latest(config):
+    with reader(config) as (connection, mode, _):
+        root = _archive_root(config, mode)
         row = connection.execute(
             "SELECT snapshot, assessments, result, published FROM evaluations ORDER BY rowid DESC LIMIT 1"
         ).fetchone()

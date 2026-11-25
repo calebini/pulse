@@ -93,6 +93,15 @@ CREATE TABLE IF NOT EXISTS decisions (
 """
 
 
+MAX_OUTSTANDING_ROWS = 10000
+MAX_OUTSTANDING_BYTES = 64 * 1024 * 1024
+_OUTSTANDING = "state IN ('QUEUED','RETRY_WAIT','IN_FLIGHT','UNKNOWN')"
+# Reserve text bytes, both boot IDs, and 256 bytes for the remaining bounded
+# state, ordinals, timestamps and record header, including future retry fields.
+_INTENT_BYTES = """(length(CAST(notification_key || episode_id || route_id || audience || binding ||
+                   destination_digest || policy_digest || kind || severity || boot_id || boot_id AS BLOB)) + 256)"""
+
+
 class Delivery:
     def __init__(self, connection):
         self.db = connection
@@ -120,9 +129,17 @@ class Delivery:
         if route["audience"] == "family":
             if severity == "LOW" or (severity == "UNCERTAIN" and not episode["sustained_unknown"]):
                 return False
-        return not any(rule["scope_id"] in {episode["host_id"], episode["service_id"], "semantic"}
-                       and severity in rule["classes"] and now < timestamp(rule["expires_at"])
-                       for rule in policy["suppression"])
+        suppressed = {rule["scope_id"] for rule in policy["suppression"]
+                      if severity in rule["classes"] and now < timestamp(rule["expires_at"])}
+        if not suppressed:
+            return True
+        if suppressed.intersection((episode["host_id"], episode["service_id"])):
+            return False
+        contributors = json.loads(episode["context"]).get("conditions", [])
+        relevant = [c for c in contributors if c["status"] != "SATISFACTORY"] or contributors
+        if not relevant:
+            return "semantic" not in suppressed
+        return any(c["condition_class"] not in suppressed and c["scope_id"] not in suppressed for c in relevant)
 
     def current_resolution(self, episode, slot):
         return episode["state"] == "RESOLVED" and episode["revision"] == slot and self.db.execute(
@@ -165,16 +182,33 @@ class Delivery:
         if count >= cap - (0 if reserved else 1):
             self.record(episode, rid, kind, slot, policy, "RATE_LIMITED")
             return
-        if self.db.execute(
-                "SELECT count(*) FROM notices WHERE state IN ('QUEUED','RETRY_WAIT','IN_FLIGHT','UNKNOWN')"
-                ).fetchone()[0] >= 10000:
-            raise RuntimeError("OUTBOX_SATURATED")
         self.db.execute(
             """INSERT INTO notices(notification_key,episode_id,route_id,audience,binding,destination_digest,
                policy_digest,kind,slot,severity,incident_revision,state,created_at,expires_at,boot_id,created_mono)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,'QUEUED',?,?,?,?)""",
             (key, eid, rid, route["audience"], binding(route), primary["destination_digest"], revision(policy),
              kind, slot, severity, episode["revision"], now, expiry, boot, mono))
+
+        self.enforce_capacity()
+
+    def enforce_capacity(self):
+        count, size = self.db.execute(
+            f"SELECT count(*),coalesce(sum({_INTENT_BYTES}),0) FROM notices WHERE {_OUTSTANDING}").fetchone()
+        if count <= MAX_OUTSTANDING_ROWS and size <= MAX_OUTSTANDING_BYTES:
+            return
+        candidates = self.db.execute(
+            f"""SELECT *, {_INTENT_BYTES} AS size FROM notices
+                WHERE kind='UPDATE' AND state='QUEUED' AND attempts=0 ORDER BY rowid""")
+        for row in candidates:
+            self.db.execute("UPDATE notices SET state='CANCELLED' WHERE notification_key=?", (row["notification_key"],))
+            self.db.execute("INSERT OR IGNORE INTO decisions VALUES (?,?,?,?,?,?)",
+                            (row["episode_id"], row["route_id"], "UPDATE", row["slot"],
+                             row["policy_digest"], "QUEUE_PRESSURE"))
+            count -= 1
+            size -= row["size"]
+            if count <= MAX_OUTSTANDING_ROWS and size <= MAX_OUTSTANDING_BYTES:
+                return
+        raise RuntimeError("OUTBOX_SATURATED")
 
     def route_event(self, episode, policy, now, boot, mono, kind, slot):
         for route in policy["routes"]:
@@ -190,6 +224,22 @@ class Delivery:
                 (episode["episode_id"], route["route_id"], binding(route))).fetchone()
             if not previous:
                 self.select(episode, route, "CURRENT_STATUS", 0, policy, now, boot, mono)
+
+    def periodic(self, episode, policy, now, boot, mono, baseline):
+        """Coalesce missed intervals and reserve each committed update slot once."""
+        for route in policy["routes"]:
+            interval = policy[route["audience"] + "_update_seconds"]
+            if mono - baseline < interval:
+                continue
+            previous = self.db.execute(
+                """SELECT max(slot) AS last_slot,
+                          max(CASE WHEN boot_id=? THEN created_mono END) AS last_update
+                   FROM notices WHERE episode_id=? AND route_id=? AND kind='UPDATE'""",
+                (boot, episode["episode_id"], route["route_id"])).fetchone()
+            if previous["last_update"] is not None and mono - previous["last_update"] < interval:
+                continue
+            self.select(episode, route, "UPDATE", (previous["last_slot"] or 0) + 1,
+                        policy, now, boot, mono)
 
     def resolve(self, episode, policy, now, boot, mono, reached=None):
         bindings = [reached] if reached is not None else [r[0] for r in self.db.execute(
@@ -208,6 +258,8 @@ class Delivery:
     def disposition(self, notice, episode, policy, now):
         if notice["kind"] == "RESOLVED" and not self.current_resolution(episode, notice["slot"]):
             return "CANCELLED"
+        if notice["kind"] == "UPDATE" and episode["state"] != "OPEN":
+            return "CANCELLED"
         if episode["state"] == "RESOLVED" and notice["kind"] != "RESOLVED":
             return "CANCELLED"
         if now >= notice["expires_at"]:
@@ -220,7 +272,9 @@ class Delivery:
 
     def claim(self, policy, now, boot, mono, max_attempts):
         pending = self.db.execute(
-            """SELECT * FROM notices WHERE state IN ('QUEUED','RETRY_WAIT') ORDER BY rowid""").fetchall()
+            """SELECT * FROM notices WHERE state IN ('QUEUED','RETRY_WAIT')
+               ORDER BY CASE WHEN kind='OPEN' AND severity='CRITICAL' THEN 0
+                             WHEN kind='UPDATE' THEN 2 ELSE 1 END,rowid""").fetchall()
         for row in pending:
             key = row["notification_key"]
             episode = self.db.execute("SELECT * FROM episodes WHERE episode_id=?", (row["episode_id"],)).fetchone()

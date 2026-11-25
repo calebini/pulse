@@ -1,0 +1,54 @@
+{
+  "revision": "PULSE-DESIGN-20261125-R7",
+  "base_commit": "d4860b61ca07acfac60d250aeb479ca69ae3d257",
+  "scope": "Local standalone retention and filesystem space observations. Disabled heartbeats and fake primary.",
+  "runtime_and_test_sha256": {
+    "requirements.txt": "9020dcfbb964b5656c83d2aae97f4b85bfd29417fc3399f8284d48cb9b8da94a",
+    "scripts/pulse": "19c5e5e8721a333462e822bbc5be22d976d728da62bad02ea890aa13f84c30af",
+    "src/pulse_monitor/__init__.py": "55c8070f1360e42372db6e71f9d1ec861fa3446a7f181c3889cd88aa26d850d0",
+    "src/pulse_monitor/artifacts.py": "0d0b486240ae1765ecd809c73cd33a1102c5a73f4d02dab430a354bcacb81d41",
+    "src/pulse_monitor/cli.py": "3f34278b57f3829a623b7c9a87ed01924b8be68d853946e6e89441da01df14d7",
+    "src/pulse_monitor/config.py": "a07fd0b6914e988f39bc037f331831eff175ccd6c41041a95d4562c5810bb26f",
+    "src/pulse_monitor/config_reload.py": "8ee8105c3aea9d205a64d19ec2bcead9ce0d6a23fcfbad8697b768da9597bb0c",
+    "src/pulse_monitor/delivery.py": "51aa0cc0b407119b36b214f7e4292c276537f0b04e1d24fbfeb0679645b02853",
+    "src/pulse_monitor/demo.py": "eace04ffddf2e596b60b7f0d4bf3e119efd74d56ad1fa8323c0648de5f90769a",
+    "src/pulse_monitor/engine.py": "0f46f2d2d94d4326b15f7bed5089dbc1461ef47f783a768893b45b9ce25879fe",
+    "src/pulse_monitor/evaluation.py": "1759d60c902a2c9c99fdd02078e3bac413f2c3569d03d369a6a783dd2882bdc1",
+    "src/pulse_monitor/inspection.py": "a4fba65c7c46c43103420ea7efa5df57a2266ae0ea458e633a184622db371a32",
+    "src/pulse_monitor/probe_worker.py": "17d8d7a0f2cad19442ac52ba2d86964e6263604dafe1fbb700b64a1185c56d4f",
+    "src/pulse_monitor/probes.py": "6c3061677768bb53ba7c18ecd280186e8f1fde554e2f84ad6e3fe032bc956731",
+    "src/pulse_monitor/retention.py": "70935b631cf530d24f0ab62225d68c6108dbfb8932afe0298ff9b0eac7691cc3",
+    "tests/test_config.py": "1e00ace3c46b59847f2fe563208fe8cbdd9b5c1666f930e2b20b6d1314ba0cca",
+    "tests/test_engine.py": "8b2ccf7758f4048f16b8ee748a2d72ef3320c41d287e04b61efaeae1ee8eda5c",
+    "tests/test_evaluation.py": "1f29aa589b01eb260536ba0bc3e978f1d1fb08e787d1e365fcc3071d8db43a5b",
+    "tests/test_foreground.py": "d380dd7af87dc21d108a56ce766cee5f18addd268faebc3aaa143a7e175ba3f4",
+    "tests/test_monitor.py": "27582e7d7cef723d3073b229d29065f0d2f1d3ddeb27c2aa6f5684292f53fc8e"
+  },
+  "trials": {
+    "archive_age": "A replay advanced eight days with a resolved episode. Fourteen obsolete generations were pruned and the latest generation and episode remained readable.",
+    "resolved_history": "A replay advanced to day 91 and completed ten monotonic minutes in its new boot. The resolved episode, its transitions and delivery history expired together. No additional fake notice was sent.",
+    "quota": "A reduced archive quota could not remove the opening transition, active recovering samples or latest publication. A foreign file prevented deletion. Restart completed an interrupted generation removal.",
+    "late_receipt": "An uncertain opening and its resolved successor remained available after 90 days. Accepting the original receipt produced no additional fake resolution.",
+    "disk_full": "A SQLite page cap forced an allocation failure under the real transaction manager. The evaluation sequence and original fake opening survived rollback and subsequent retry.",
+    "statvfs": "The worker read both private temporary roots. Controlled boundary inputs at 1 GiB, 1 GiB minus one byte, 256 MiB and 256 MiB minus one byte produced OK, LOW, LOW and CRITICAL while service capability remained AVAILABLE."
+  },
+  "verification": {
+    "unittest_command": "PYTHONPATH=src python3 -B -W error::ResourceWarning -m unittest discover -s tests -v",
+    "tests_passed": 83,
+    "restart": {
+      "case": "foreground_process_restart",
+      "episode_count": 1,
+      "monitor_boots": 2,
+      "evidence_window_ms": 60004,
+      "successful_samples": 3,
+      "fake_notices": [
+        "OPEN",
+        "RESOLVED"
+      ],
+      "final_health": "UP",
+      "off_host_monitoring": "DISABLED"
+    },
+    "ratified_files_verified": 214,
+    "offline_spec_result": "PASS"
+  }
+}

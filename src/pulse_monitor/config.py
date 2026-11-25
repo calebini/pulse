@@ -61,6 +61,8 @@ _PROFILE_KINDS = {
     "systemd-show-1": "SYSTEMD",
     "tcp-reachability-1": "TCP",
     "kernel-clock-1": "KERNEL",
+    "statvfs-1": "INTERNAL",
+    "integration-result-v1": "FILE",
 }
 _STAGE_CLAIMS = {
     "spine-tickerd-legacy-1": {"scheduling"},
@@ -262,6 +264,12 @@ def load_config(path):
         kind = binding["source_kind"]
         if kind != _PROFILE_KINDS.get(binding["profile_id"]):
             raise ConfigError("UNSUPPORTED_PROBE_PROFILE")
+        if binding["profile_id"] == "statvfs-1" and check != "host.storage":
+            raise ConfigError("INVALID_STORAGE_BINDING")
+        if binding["profile_id"] == "integration-result-v1" and (
+                not re.fullmatch(r"integration\.[a-z][a-z0-9._:-]*", check)
+                or "expected_at" not in binding or "grace_seconds" not in binding):
+            raise ConfigError("INVALID_INTEGRATION_BINDING")
         if kind == "FILE":
             store = _locator(binding["source_path"]).parent
             if any(_overlap(store, root) for root in roots):

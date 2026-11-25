@@ -80,3 +80,47 @@ PYTHONPATH=src python3 -B -m unittest discover -s tests -p test_foreground.py -k
 ```
 
 The test checks the durable incident ID, both fake receipts, the recovery witnesses and the disabled off-host status. [Verification record](evidence/foreground-step3.json)
+
+## Inspect an incident or a fake handoff
+
+Run these commands with the configuration that identifies the Monitor store. Each list is an MC19 JSON page of up to 100 opaque references. Open a reference with the same command and `--show` to read its current redacted details.
+
+```sh
+scripts/pulse inspect incidents --config "$config" --json
+scripts/pulse inspect incidents --config "$config" --show "$incident_ref"
+scripts/pulse inspect outbox --config "$config" --json
+scripts/pulse inspect outbox --config "$config" --show "$outbox_ref"
+```
+
+The incident view includes the episode ID, revision, state, severity, and times. Its `conditions` list shows each contributing class and scope, the current status, the last problem reason and an evaluation reference. For example, one episode can show `process / spine.process / SATISFACTORY` and `delivery / reminders-b / FAILING`. The episode stays open. A condition with missing evidence shows `UNKNOWN`. Once the contributing checks are satisfactory, the episode can enter its coordinated recovery window. A changed participating binding starts a fresh window.
+
+Monitor groups semantic, delivery, process, evidence, gateway, integration and storage conditions for one configured host and service. Each eligible primary route shares the episode’s opening, escalation and update budgets across those conditions. A verified all-clear is eligible once per recovery revision and reached, currently authorized destination. A condition-specific suppression applies to a grouped notice when its active contributors are all covered. A host or service suppression applies to the whole group. Inspection reconstructs older episodes from retained observations when the condition summary predates this feature.
+
+An outbox notice shows the episode and logical route, notice kind, slot, attempt count, and each attempt’s outcome. A decision reference explains why a route or slot was blocked at selection time. The reported evaluation time gives context when Monitor has stopped. The views read the committed database and remain available while the archive is offline.
+
+Use `--limit N` and pass the returned `next_cursor` to `--cursor` for another page. If membership has changed, the CLI returns `INVALID_OR_STALE_CURSOR` and exit 2. Start a fresh list to see the new membership. Exit 3 indicates an unavailable store, 4 an incompatible version, and 5 a timeout.
+
+During a persistent open outage, the fake primary can receive an UPDATE after the configured interval for its audience. The defaults are six hours for operators and 24 hours for family. Monitor retains update slots and delivery budgets across restarts and waits a full interval of observed impairment after an observation gap. Under queue pressure, Monitor cancels unattempted queued updates first and records the reason for inspection.
+
+## Retention and disk space
+
+After a successful publication with a trusted clock, Monitor prunes the oldest eligible generations after seven days or when their combined file contents exceed 256 MiB. It protects the latest generation, active transitions and recovery observations. If protected evidence exceeds the cap, the cycle reports `retention.state=PRESSURE`. A new process rebuilds its archive index in batches of 16 generations per poll. An interrupted deletion resumes after restart. An unexpected file or content mismatch is reported locally for investigation.
+
+Monitor keeps evaluation details associated with retained incidents. Resolved episodes become eligible for removal after 90 days. Open episodes, pending sends, uncertain attempts and the ordering evidence needed for late receipts remain protected. On restart, cleanup waits for the ten-minute destination budget window before retiring episode history. Replay and foreground summaries include the number of archived generations, evaluations and episodes pruned by the last sweep.
+
+To check free space, add this binding under the admitted MC14 `source_bindings` array. It samples space available to the service account on both the state and archive filesystems under the usual probe deadline.
+
+```json
+{"check_id": "host.storage", "profile_id": "statvfs-1", "source_kind": "INTERNAL", "required": true}
+```
+
+Below 1 GiB available on either filesystem, the check reports `STORAGE_LOW`. Below 256 MiB it reports `STORAGE_CRITICAL`. A failed read reports unavailable evidence. The local probe result and the separate service delivery assessment are visible in the foreground cycle. [Local verification](evidence/retention-and-storage.json)
+
+
+## Gateway and expected integration results
+
+The `systemd-show-1` adapter can observe the system unit `openclaw-gateway.service`. A configured `tcp-reachability-1` check connects to the admitted loopback port and closes the socket. Use `gateway.reachable` for reachability. The semantic `gateway.ready` check stays unknown on a successful TCP connection until a readiness profile is qualified.
+
+Use the FILE profile `integration-result-v1` with check ID `integration.<integration_id>`, an explicit UTC `expected_at`, and `grace_seconds` for one expected MC20 result. The source path binds the configured producer. The foreground adapter requires producer provenance with basis `OBSERVED`, build ID `integration-result-v1`, a matching integration ID and expected time, and a completion within the last 24 hours. Provision and qualify the actual publisher in the integration milestone.
+
+A missing result before its deadline is visible as `INTEGRATION_NOT_DUE`. After the deadline it becomes an evidence gap. A structured failure with exit code zero still counts as an integration failure. The service-route assessment continues to use its own bound stage evidence. An invalid config reload also appears in incident inspection and the prior admitted pair continues to govern polling and dispatch.

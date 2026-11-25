@@ -5,6 +5,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 import uuid
+from unittest.mock import patch
 
 from pulse_monitor.config import validate_contract
 from pulse_monitor.engine import Engine, FakePrimaryTransport
@@ -314,6 +315,114 @@ class EngineTest(unittest.TestCase):
         self.engine.db.execute("DROP TRIGGER full")
         self.observe(0)
         self.assertEqual(self.dispatch(), 1)
+
+    def test_periodic_updates_have_distinct_durable_slots_and_audience_intervals(self):
+        family = self.policy["routes"][1]
+        family.update(enabled=True, primary=dict(self.route["primary"]))
+        family["approval"]["expires_at"] = self.route["approval"]["expires_at"] = "2026-12-01T00:00:00Z"
+        self.config["poll_interval_ms"] = 60000
+        for seconds in range(0, 86401, 60):
+            self.observe(seconds)
+            self.dispatch()
+        updates = self.rows("UPDATE")
+        self.assertEqual([(r["audience"],r["slot"]) for r in updates],
+                         [("operator",1),("operator",2),("operator",3),("operator",4),("family",1)])
+        self.restart()
+        self.boot = str(uuid.uuid4())
+        self.observe(86405)
+        self.assertEqual(len(self.rows("UPDATE")), 5)
+        self.assertEqual(self.dispatch(), 0)
+
+    def test_queue_pressure_preserves_unknown_and_coalesces_unsent_update(self):
+        self.observe(0)
+        self.finish(self.claim(), "UNKNOWN")
+        episode = self.engine.db.execute("SELECT * FROM episodes").fetchone()
+        def enqueue(kind, slot):
+            with self.engine.transaction():
+                self.engine.delivery.select(episode, self.route, kind, slot, self.policy,
+                                            self.start.timestamp(), self.boot, 0)
+        with patch("pulse_monitor.delivery.MAX_OUTSTANDING_ROWS", 2):
+            enqueue("UPDATE", 1)
+            enqueue("ESCALATE", 3)
+        self.assertEqual([(r["kind"], r["state"]) for r in self.engine.outbox()],
+                         [("OPEN", "UNKNOWN"), ("UPDATE", "CANCELLED"), ("ESCALATE", "QUEUED")])
+        self.assertEqual(self.engine.db.execute(
+            "SELECT count(*) FROM decisions WHERE reason='QUEUE_PRESSURE'").fetchone()[0], 1)
+        with patch("pulse_monitor.delivery.MAX_OUTSTANDING_BYTES", 1):
+            with self.assertRaisesRegex(RuntimeError, "OUTBOX_SATURATED"):
+                enqueue("ESCALATE", 2)
+        self.assertEqual(len(self.engine.outbox()), 3)
+        self.assertEqual(self.rows("OPEN")[0]["state"], "UNKNOWN")
+
+    def test_retention_keeps_uncertain_receipt_and_successor_fence(self):
+        from pulse_monitor.retention import _retire_episodes
+        self.observe(0)
+        claim = self.claim()
+        self.finish(claim, "UNKNOWN")
+        self.recover(1)
+        self.observe(362, "UNCERTAIN")
+        self.observe(363, "OK")
+        self.restart()
+        future = (self.now + timedelta(days=91)).timestamp()
+        gc_args = self.engine.db, future, self.boot, 91 * 86400 + 363
+        with self.engine.transaction():
+            self.assertEqual(_retire_episodes(*gc_args), 0)
+        self.now += timedelta(days=91)
+        self.finish(claim)
+        self.assertFalse(self.rows("RESOLVED"))
+        self.assertEqual(self.dispatch(), 0)
+        with self.engine.transaction():
+            self.assertEqual(_retire_episodes(*gc_args), 1)
+            self.assertEqual(_retire_episodes(*gc_args), 1)
+            self.assertEqual(_retire_episodes(*gc_args), 0)
+
+    def test_sqlite_full_rolls_back_cycle_and_can_resume_without_duplicate_open(self):
+        self.observe(0)
+        self.dispatch()
+        pages = self.engine.db.execute("PRAGMA page_count").fetchone()[0]
+        self.engine.db.execute(f"PRAGMA max_page_count={pages}")
+        for second in range(1, 100):
+            seq = self.engine.next_sequence(self.boot)
+            try:
+                self.observe(second)
+            except sqlite3.OperationalError as exc:
+                self.assertIn("full", str(exc).lower())
+                break
+        else:
+            self.fail("expected SQLite page allocation to fail")
+        self.assertEqual(self.engine.next_sequence(self.boot), seq)
+        self.assertEqual(len(self.fake.calls), 1)
+        self.engine.db.execute(f"PRAGMA max_page_count={pages + 128}")
+        self.observe(second)
+        self.assertEqual(self.engine.next_sequence(self.boot), seq + 1)
+        self.assertEqual(self.dispatch(), 0)
+
+    def test_stationary_outage_ten_thousand_polls_keeps_one_episode_and_opening(self):
+        eid = self.observe(0)["episode_id"]
+        self.dispatch()
+        for second in range(1, 10000):
+            self.assertEqual(self.observe(second)["episode_id"], eid)
+        self.assertEqual(self.dispatch(), 0)
+        self.assertEqual([n["kind"] for n in self.engine.outbox()], ["OPEN"])
+        self.assertEqual(self.engine.incidents()[0]["revision"], 1)
+
+    def test_group_suppression_requires_coverage_of_each_contributing_scope(self):
+        episode = self.observe(0)
+        stored = dict(self.engine.db.execute("SELECT * FROM episodes").fetchone())
+        ctx = json.loads(stored["context"])
+        ctx["conditions"] = [{"condition_class": c, "scope_id": scope, "status": "FAILING"}
+                             for c, scope in [("process", "spine.process"), ("delivery", "reminders-b")]]
+        stored["context"] = json.dumps(ctx)
+        rule = {"scope_id": "process", "classes": ["CRITICAL"], "expires_at": "2026-11-24T21:00:00Z"}
+        self.policy["suppression"] = [rule]
+        def allowed():
+            return self.engine.delivery.authorized(self.route, stored, episode["severity"], self.policy,
+                                                   self.now.timestamp())
+        self.assertTrue(allowed())
+        self.policy["suppression"].append(dict(rule, scope_id="reminders-b"))
+        self.assertFalse(allowed())
+        self.now += timedelta(hours=1)
+        self.assertTrue(allowed())
 
 
 if __name__ == "__main__":

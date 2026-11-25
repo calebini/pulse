@@ -16,7 +16,7 @@ from .config import ConfigError, _decode
 from .evaluation import HostObservation
 
 
-FILE_PROFILES = {"spine-tickerd-legacy-1", "service-route-assessment-v1"}
+FILE_PROFILES = {"spine-tickerd-legacy-1", "service-route-assessment-v1", "integration-result-v1"}
 PROCESS_PROFILE = "systemd-show-1"
 CLOCK_PROFILE = "kernel-clock-1"
 OUTPUT_LIMIT = 65536
@@ -34,9 +34,13 @@ def command(binding):
     profile = binding["profile_id"]
     if profile in FILE_PROFILES:
         return worker_command("source-file", binding["source_path"])
+    if profile == "statvfs-1":
+        return worker_command("storage", binding["state_dir"]) + [binding["artifact_root"]]
     if profile == CLOCK_PROFILE:
         return worker_command("kernel-clock")
-    if profile == PROCESS_PROFILE and binding["unit_name"] == "spine-worker.service":
+    if profile == "tcp-reachability-1":
+        return worker_command("loopback-connect", binding["endpoint"].rsplit(":", 1)[1])
+    if profile == PROCESS_PROFILE and binding["unit_name"] in {"spine-worker.service", "openclaw-gateway.service"}:
         return ["/usr/bin/systemctl", "show", "--no-pager",
                 "--property=ActiveState,SubState,Result,NRestarts,InvocationID", "--",
                 binding["unit_name"]]
@@ -117,6 +121,23 @@ class HostProbes:
             if profile == PROCESS_PROFILE:
                 return self._systemd(probe.binding["check_id"], probe.output, now)
             result = json.loads(probe.output)
+            if profile == "tcp-reachability-1":
+                if result == {"reachable": True}:
+                    if probe.binding["check_id"] == "gateway.ready":
+                        return HostObservation("GATEWAY_SEMANTICS_UNOBSERVED", quality="FRESH")
+                    return HostObservation("GATEWAY_REACHABLE", outcome="PASS", quality="FRESH")
+                if result == {"reachable": False}:
+                    return HostObservation("GATEWAY_UNREACHABLE", outcome="FAIL", quality="FRESH")
+                return HostObservation("GATEWAY_PROBE_UNAVAILABLE")
+            if profile == "statvfs-1":
+                free = result.get("available_bytes")
+                if type(free) is not int or free < 0:
+                    return HostObservation("STORAGE_UNAVAILABLE")
+                if free < 256 * 1024**2:
+                    return HostObservation("STORAGE_CRITICAL", outcome="FAIL", quality="FRESH")
+                if free < 1024**3:
+                    return HostObservation("STORAGE_LOW", outcome="FAIL", quality="FRESH")
+                return HostObservation("STORAGE_OK", outcome="PASS", quality="FRESH")
             if result.get("outcome") == "PASS" and profile == CLOCK_PROFILE:
                 return HostObservation("KERNEL_CLOCK_SYNCHRONIZED", outcome="PASS", quality="FRESH")
             return HostObservation(result["reason_code"], quality=result.get("quality", "INVALID"))
@@ -155,7 +176,10 @@ class HostProbes:
                         if started >= cycle_deadline:
                             results[binding["check_id"]] = HostObservation("CYCLE_DEADLINE", outcome="TIMEOUT")
                             continue
-                        argv = self.command_for(binding)
+                        source = binding
+                        if binding["profile_id"] == "statvfs-1":
+                            source = dict(binding, state_dir=config["state_dir"], artifact_root=config["artifact_root"])
+                        argv = self.command_for(source)
                         if argv is None:
                             results[binding["check_id"]] = HostObservation("PROBE_PROFILE_DEFERRED",
                                                                           quality="INCOMPATIBLE")

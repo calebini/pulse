@@ -2,15 +2,17 @@
 
 **Done.** Standalone Monitor polls the host, reloads its configuration between polls, and verifies recovery across both required routes after a process restart. The controlled foreground run used disabled heartbeats and the fake primary. [Restart verification](evidence/foreground-step3.json)
 
-**Next.** Add read-only incident and outbox inspection so operators can see the incident, route eligibility and delivery attempts from the CLI.
+**Operator inspection.** The CLI lists incidents, fake primary intents and recorded routing decisions. Operators can open a reference to see the incident revision, blocked route reason or individual attempt outcomes. [CLI usage](standalone-monitor.md#inspect-an-incident-or-a-fake-handoff) · [Local verification](evidence/inspection-and-updates.json)
+
+**Standalone pre-integration milestone.** Monitor groups overlapping failures for the configured host and service into one durable episode. Inspection reports each contributing condition and its current evidence. Each eligible primary destination gets one opening. A worker restart with a route still impaired holds the episode open. The verified resolution uses the reached destinations that remain authorized. Periodic updates, outbox pressure, archive and database retention, and host storage observations are implemented. [Local milestone verification](evidence/standalone-preintegration.json) · [Operator guide](standalone-monitor.md#inspect-an-incident-or-a-fake-handoff)
+
+**Next milestone.** Qualify the producer evidence, OpenClaw sender and approved destinations in a separately authorized integration. Operator usefulness, target-host supervision and production deployment remain later gates.
 
 ## Steps to a Monitor that polls the host
 
 1. **Done. Build the polling loop and the first read-only probes.** The foreground command uses Spine’s public health file, worker process properties and the kernel clock. Tests observed `DOWN` while the worker remained alive, `UNKNOWN` readiness for a stale or missing file, and a timed-out process probe followed by a successful next poll. The controlled outage produced one fake opening notice. [Foreground verification](evidence/foreground-step1.json) · [Run Monitor](standalone-monitor.md#poll-the-host-in-the-foreground)
 2. **Done. Read evidence for every configured service route.** In the foreground test, one required route stayed silent for 70 seconds. The other stayed available and Monitor kept the incident open. The restored route began a new 60-second recovery window before the fake resolution. Config and policy reload together at a poll boundary. Rejected edits retain the active pair, and a changed route binding starts a fresh recovery window. [Step 2 verification](evidence/foreground-step2.json)
 3. **Done. Prove the full path across a process restart.** The first process opened the incident and sent one fake opening notice. The second process retained that incident while one route remained unavailable. Once both routes recovered, three coordinated witnesses over at least 60 seconds supported one fake resolution. [Step 3 test](../tests/test_foreground.py)
-
-**After the polling milestone.** Complete the remaining incident classes, inspection commands, periodic updates, retention and storage-pressure handling. Before live delivery, qualify the OpenClaw sender and approved destinations. Before release, record conformance and operator usefulness results. Production integration and deployment require separate approval.
 
 **Deferred.** Deadman and off-host heartbeats belong to a later deployment with an independent host and transport. A future incident handoff could let Anchor initiate a system-specific recovery playbook. The standalone milestone covers detection, notification and verification of recovery.
 

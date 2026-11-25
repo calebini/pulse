@@ -1,5 +1,6 @@
 """Read-only adapters executed in a child with an externally enforced deadline."""
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -41,6 +42,35 @@ def kernel_clock():
     return {"outcome": "UNKNOWN", "reason_code": reason}
 
 
+def loopback_connect(port):
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(1.5)
+        try:
+            sock.connect(("127.0.0.1", int(port)))
+        except ConnectionRefusedError:
+            return {"reachable": False}
+        except OSError:
+            return {"reason_code": "GATEWAY_PROBE_UNAVAILABLE"}
+    return {"reachable": True}
+
+
+def storage(roots):
+    available = []
+    try:
+        for root in roots:
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                info = os.fstatvfs(fd)
+                available.append(info.f_bavail * info.f_frsize)
+            finally:
+                os.close(fd)
+    except OSError:
+        return {"reason_code": "STORAGE_UNAVAILABLE"}
+    return {"available_bytes": min(available)}
+
+
 def configuration(kind, path):
     from pulse_monitor.config import ConfigError, load_config, load_fake_policy
 
@@ -62,6 +92,10 @@ if __name__ == "__main__":
         raise SystemExit(source_file(*args))
     if kind == "kernel-clock":
         result = kernel_clock()
+    elif kind == "loopback-connect" and len(args) == 1:
+        result = loopback_connect(args[0])
+    elif kind == "storage" and len(args) == 2:
+        result = storage(args)
     elif kind in {"configuration", "policy-digest"} and len(args) == 1:
         result = configuration(kind, args[0])
     else:

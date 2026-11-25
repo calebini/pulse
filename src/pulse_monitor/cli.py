@@ -8,17 +8,18 @@ import re
 import signal
 import sqlite3
 import sys
-from threading import Event
+from threading import Event, current_thread, main_thread
 from time import monotonic
 import uuid
 
-from . import artifacts
+from . import artifacts, inspection
 from .config import ConfigError, load_config, load_fake_policy, read_json_file, validate_contract
 from .config_reload import ConfigReload
 from .delivery import FakePrimaryTransport
 from .engine import Engine
 from .evaluation import evaluate_cycle, ObservationClock
 from .probes import HostProbes
+from .retention import Retention
 
 
 def _frames(path, config):
@@ -65,10 +66,11 @@ def reconcile(engine, config):
 
 
 def _commit_cycle(engine, config, policy, observations, *, boot, clock, moment, offset,
-                  observed=False, missed_cycles=0):
+                  observed=False, missed_cycles=0, config_rejected=False):
     evaluation = evaluate_cycle(config, policy, observations, now=moment, boot_id=boot,
                                 sequence=engine.next_sequence(boot), config_digest=config.digest,
-                                clock=clock, offset_ms=offset, observed=observed, missed_cycles=missed_cycles)
+                                clock=clock, offset_ms=offset, observed=observed, missed_cycles=missed_cycles,
+                                config_rejected=config_rejected)
     incident = engine.observe(config=config, policy=policy, snapshot=evaluation.snapshot,
                               assessments=evaluation.assessments, probes=evaluation.results,
                               progress=evaluation.progress, required_sources=evaluation.required_sources,
@@ -86,6 +88,7 @@ def replay(config_path, input_path, *, bootstrap=False, transport=None):
     transport = FakePrimaryTransport() if transport is None else transport
     with artifacts.writer(config, bootstrap=bootstrap) as db, Engine(db, initialize=bootstrap) as engine:
         reconcile(engine, config)
+        retention = Retention(engine)
         for moment, offset, observations in frames:
             policy = _policy(config)
             ev, _, publication = _commit_cycle(engine, config, policy, observations, boot=boot,
@@ -93,9 +96,10 @@ def replay(config_path, input_path, *, bootstrap=False, transport=None):
             if "CLOCK_UNTRUSTED" not in ev.snapshot["reason_codes"]:
                 engine.dispatch(policy=_policy(config), now=moment, transport=transport,
                                 max_attempts=config["max_attempts"])
+            maintenance = retention.run(config, ev.snapshot, publication, policy.digest)
         incidents = engine.incidents()
         return {"cycles": len(frames), "basis": "SYNTHETIC", "off_host_monitoring": "DISABLED",
-                "publication": publication, "primary_transport": "FAKE", "fake_attempts": [claim.kind for claim in transport.calls],
+                "publication": publication, "retention": maintenance, "primary_transport": "FAKE", "fake_attempts": [claim.kind for claim in transport.calls],
                 "incidents": [{"episode_id": i["episode_id"], "revision": i["revision"], "state": i["state"]}
                               for i in incidents]}
 
@@ -124,6 +128,7 @@ def foreground(config_path, *, bootstrap, stop, report, cycle_limit=None, probes
         config, policy = reloader.admit()
         db = stack.enter_context(artifacts.writer(config, bootstrap=bootstrap, mode="foreground"))
         engine = stack.enter_context(Engine(db, initialize=bootstrap))
+        retention = Retention(engine)
         cycles = missed = 0
         publication = reconcile(engine, config)
         start = scheduled = monotonic()
@@ -149,7 +154,8 @@ def foreground(config_path, *, bootstrap, stop, report, cycle_limit=None, probes
             offset = round((sampled_at - start) * 1000)
             ev, incident, publication = _commit_cycle(
                 engine, config, policy, observations, boot=boot, clock=clock, moment=moment,
-                offset=offset, observed=True, missed_cycles=missed)
+                offset=offset, observed=True, missed_cycles=missed,
+                config_rejected=config_reload["status"] == "REJECTED")
             policy_status = "ADMITTED"
             if not stop.is_set() and "CLOCK_UNTRUSTED" not in ev.snapshot["reason_codes"]:
                 try:
@@ -162,13 +168,14 @@ def foreground(config_path, *, bootstrap, stop, report, cycle_limit=None, probes
                     if not stop.is_set() and dispatch_time >= moment and abs(drift) <= 2:
                         engine.dispatch(policy=policy, now=dispatch_time, transport=transport,
                                         max_attempts=config["max_attempts"], stopping=stop.is_set)
+            maintenance = retention.run(config, ev.snapshot, publication, policy.digest)
             report({"sequence": ev.snapshot["evaluation_sequence"], "basis": "OBSERVED",
                     "health": incident["operational"] if incident else ev.snapshot["operational"],
                     "liveness": ev.snapshot["liveness"], "readiness": ev.snapshot["readiness"],
                     "service_delivery": ev.snapshot["service_delivery"], "missed_cycles": missed,
                     "config_digest": config.digest, "config_reload": config_reload,
                     "off_host_monitoring": "DISABLED", "primary_transport": "FAKE",
-                    "publication": publication, "policy": policy_status,
+                    "publication": publication, "policy": policy_status, "retention": maintenance,
                     "fake_attempts": [claim.kind for claim in transport.calls],
                     "probes": [{k: p[k] for k in ("check_id", "outcome", "reason_code", "quality", "duration_ms")}
                                for p in ev.results]})
@@ -197,6 +204,8 @@ def _inspection(config, operation, *, record=None, error=None):
         result.update(health_state=health["operational"], off_host_monitoring="DISABLED",
                       reason_code=reason, record_refs=[health["id"]],
                       correlation_id=health["correlation_id"])
+    if error == "INSPECTION_TIMEOUT":
+        result["result"] = "TIMEOUT"
     if error == "UNSUPPORTED_STATE_VERSION":
         result["result"] = "INCOMPATIBLE"
     validate_contract(result, "inspection-result")
@@ -215,6 +224,49 @@ def inspect_health(config):
     return _inspection(config, "health", record=record)
 
 
+@contextmanager
+def _inspection_deadline():
+    # CLI inspection owns its process timer. Bound filesystem waits as well as SQL.
+    def expired(*_):
+        raise ConfigError("INSPECTION_TIMEOUT")
+
+    if current_thread() is not main_thread() or signal.getitimer(signal.ITIMER_REAL)[0]:
+        yield
+        return
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, 5)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def inspect_command(args):
+    deadline = monotonic() + 5
+    config = load_config(args.config)
+    operation = args.command_action
+    if operation == "health":
+        return inspect_health(config)
+    result = _inspection(config, operation)
+    try:
+        page = inspection.records(config, operation, cursor=args.cursor, limit=args.limit,
+                                  ref=args.show, deadline=deadline)
+        if monotonic() >= deadline:
+            raise ConfigError("INSPECTION_TIMEOUT")
+        if args.show is not None:
+            return page
+        result.update(page)
+    except (ConfigError, OSError, ValueError, sqlite3.Error) as exc:
+        reason = str(exc) if isinstance(exc, ConfigError) else "STORE_UNAVAILABLE"
+        status = {"INSPECTION_TIMEOUT": "TIMEOUT", "UNSUPPORTED_STATE_VERSION": "INCOMPATIBLE",
+                  "UNSUPPORTED_RECORD_VERSION": "INCOMPATIBLE", "INVALID_RECORD_REF": "INVALID", "UNKNOWN_RECORD_REF": "INVALID",
+                  "INVALID_OR_STALE_CURSOR": "INVALID", "INVALID_PAGE": "INVALID"}
+        result.update(result=status.get(reason, "UNAVAILABLE"), reason_code=reason)
+    validate_contract(result, "inspection-result")
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="pulse", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -230,9 +282,16 @@ def main(argv=None):
     demo.add_argument("directory", type=Path)
     validate = commands.add_parser("config").add_subparsers(dest="command_action", required=True).add_parser("validate")
     validate.add_argument("--file", required=True, type=Path)
-    inspect = commands.add_parser("inspect").add_subparsers(dest="command_action", required=True).add_parser("health")
-    inspect.add_argument("--config", required=True, type=Path)
-    inspect.add_argument("--json", action="store_true", help="emit the MC19 inspection result (default)")
+    inspections = commands.add_parser("inspect").add_subparsers(dest="command_action", required=True)
+    for operation in ("health", "incidents", "outbox"):
+        inspect = inspections.add_parser(operation)
+        inspect.add_argument("--config", required=True, type=Path)
+        inspect.add_argument("--json", action="store_true", help="emit JSON (default)")
+        if operation != "health":
+            selection = inspect.add_mutually_exclusive_group()
+            selection.add_argument("--cursor", help="continue a page of record references")
+            selection.add_argument("--show", help="resolve one reference to its redacted operator view")
+            inspect.add_argument("--limit", type=int, default=100, help="records per page, 1 to 100")
     args = parser.parse_args(argv)
     try:
         if args.command == "demo":
@@ -248,13 +307,16 @@ def main(argv=None):
                 return foreground(args.config, bootstrap=args.bootstrap, stop=stop, cycle_limit=args.cycles,
                                   report=lambda cycle: print(json.dumps(cycle), flush=True))
         elif args.command == "inspect":
-            result = inspect_health(load_config(args.config))
+            with _inspection_deadline():
+                result = inspect_command(args)
         else:
             config = load_config(args.file)
             _policy(config)
             result = _inspection(config, "config-validate")
     except ConfigError as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        if str(exc) == "INSPECTION_TIMEOUT":
+            return 5
         if str(exc) == "WRITER_ALREADY_ACTIVE":
             return 4
         return 3 if str(exc) in {"STORE_MISSING", "STORE_EMPTY", "STORE_IDENTITY_MISMATCH", "UNSAFE_STORE_FILE"} else 2
@@ -266,6 +328,6 @@ def main(argv=None):
         print(json.dumps({"error": "STORE_UNAVAILABLE", "cause": type(exc).__name__}), file=sys.stderr)
         return 3
     print(json.dumps(result, indent=2))
-    if result.get("result") == "INCOMPATIBLE":
-        return 4
+    if result.get("result") in {"INVALID", "INCOMPATIBLE", "TIMEOUT"}:
+        return {"INVALID": 2, "INCOMPATIBLE": 4, "TIMEOUT": 5}[result["result"]]
     return 3 if "UNAVAILABLE" in (result.get("result"), result.get("publication")) else 0

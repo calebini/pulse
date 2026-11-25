@@ -12,7 +12,7 @@
     "inventory_link_checks": 4,
     "current_status_slot_checks": 3,
     "markdown_files": 40,
-    "local_links": 555
+    "local_links": 566
   },
   "failures": [],
   "scope": "Offline schema/fixture/signing-vector/link/inventory checks only; not runtime conformance or independent review."
