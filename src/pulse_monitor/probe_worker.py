@@ -1,21 +1,23 @@
 """Read-only adapters executed in a child with an externally enforced deadline."""
-from hashlib import sha256
 import json
 from pathlib import Path
 import sys
 
 
-def spine_file(path):
-    from pulse_monitor.config import ConfigError, _bounded_read, _decode
+def source_file(path):
+    from pulse_monitor.config import ConfigError, _bounded_read
 
     try:
         data = _bounded_read(path, 65536, False)
-        record = _decode(data)
     except ConfigError as exc:
         if isinstance(exc.__cause__, FileNotFoundError):
-            return {"reason_code": "EVIDENCE_MISSING", "quality": "MISSING"}
-        return {"reason_code": str(exc), "quality": "INVALID"}
-    return {"record": record, "digest": "sha256:" + sha256(data).hexdigest()}
+            error = {"reason_code": "EVIDENCE_MISSING", "quality": "MISSING"}
+        else:
+            error = {"reason_code": str(exc), "quality": "INVALID"}
+        print(json.dumps(error))
+        return 2
+    sys.stdout.buffer.write(data)
+    return 0
 
 
 def kernel_clock():
@@ -39,8 +41,29 @@ def kernel_clock():
     return {"outcome": "UNKNOWN", "reason_code": reason}
 
 
+def configuration(kind, path):
+    from pulse_monitor.config import ConfigError, load_config, load_fake_policy
+
+    try:
+        if kind == "configuration":
+            config = load_config(path)
+            policy = load_fake_policy(config["route_policy_path"])
+            return {"config": [config, config.digest], "policy": [policy, policy.digest]}
+        policy = load_fake_policy(path)
+        return {"policy_digest": policy.digest}
+    except ConfigError as exc:
+        return {"error": str(exc)}
+
+
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     kind, *args = sys.argv[1:]
-    result = spine_file(*args) if kind == "spine-file" else kernel_clock()
+    if kind == "source-file":
+        raise SystemExit(source_file(*args))
+    if kind == "kernel-clock":
+        result = kernel_clock()
+    elif kind in {"configuration", "policy-digest"} and len(args) == 1:
+        result = configuration(kind, args[0])
+    else:
+        raise SystemExit(2)
     print(json.dumps(result, separators=(",", ":"), ensure_ascii=False))

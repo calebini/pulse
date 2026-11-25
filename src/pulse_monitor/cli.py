@@ -1,6 +1,6 @@
 """Run standalone Monitor with heartbeats disabled and a fake primary transport."""
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -13,7 +13,8 @@ from time import monotonic
 import uuid
 
 from . import artifacts
-from .config import ConfigError, load_config, load_policy, read_json_file, validate_contract
+from .config import ConfigError, load_config, load_fake_policy, read_json_file, validate_contract
+from .config_reload import ConfigReload
 from .delivery import FakePrimaryTransport
 from .engine import Engine
 from .evaluation import evaluate_cycle, ObservationClock
@@ -43,12 +44,13 @@ def _frames(path, config):
     return admitted
 
 
-def _policy(config, *, observed=False):
-    policy = load_policy(config["route_policy_path"])
-    if any(r["enabled"] and r.get("primary") and r["primary"]["profile_id"] != "fake-primary-v1"
-           for r in policy["routes"]):
-        raise ConfigError("FAKE_PRIMARY_REQUIRED" if observed else "UNSUPPORTED_REPLAY_TRANSPORT")
-    return policy
+def _policy(config):
+    try:
+        return load_fake_policy(config["route_policy_path"])
+    except ConfigError as exc:
+        if str(exc) == "FAKE_PRIMARY_REQUIRED":
+            raise ConfigError("UNSUPPORTED_REPLAY_TRANSPORT") from exc
+        raise
 
 
 def reconcile(engine, config):
@@ -111,56 +113,68 @@ def _stop_on_signals():
 
 
 def foreground(config_path, *, bootstrap, stop, report, cycle_limit=None, probes=None, transport=None):
-    config = load_config(config_path)
-    policy = _policy(config, observed=True)
     probes = HostProbes() if probes is None else probes
     transport = FakePrimaryTransport() if transport is None else transport
     boot = str(uuid.uuid4())
     clock = ObservationClock(allow_initial_sync=False)
-    interval = config["poll_interval_ms"] / 1000
-    cycles = missed = 0
-    with closing(probes), artifacts.writer(config, bootstrap=bootstrap, mode="foreground") as db, \
-            Engine(db, initialize=bootstrap) as engine:
+    reloader = ConfigReload(config_path)
+    with ExitStack() as stack:
+        stack.enter_context(closing(reloader))
+        stack.enter_context(closing(probes))
+        config, policy = reloader.admit()
+        db = stack.enter_context(artifacts.writer(config, bootstrap=bootstrap, mode="foreground"))
+        engine = stack.enter_context(Engine(db, initialize=bootstrap))
+        cycles = missed = 0
         publication = reconcile(engine, config)
         start = scheduled = monotonic()
         while cycle_limit is None or cycles < cycle_limit:
             if stop.wait(max(0, scheduled - monotonic())):
                 break
-            observations = probes.collect(config, stop)
+            cycle_started = monotonic()
+            config_reload = {"status": "STARTUP"}
+            if cycles:
+                try:
+                    candidate, candidate_policy = reloader.admit(config)
+                    changed = (candidate.digest, candidate_policy.digest) != (config.digest, policy.digest)
+                    if changed:
+                        clock.activate_bindings(config["source_bindings"], candidate["source_bindings"])
+                        config, policy = candidate, candidate_policy
+                    config_reload = {"status": "APPLIED" if changed else "UNCHANGED"}
+                except ConfigError as exc:
+                    config_reload = {"status": "REJECTED", "reason_code": str(exc)}
+            observations = probes.collect(config, stop, elapsed_before_probes=monotonic() - cycle_started)
             if observations is None:
                 break
             moment, sampled_at = datetime.now(timezone.utc), monotonic()
             offset = round((sampled_at - start) * 1000)
-            try:
-                current_policy = policy = _policy(config, observed=True)
-            except ConfigError:
-                # Continue observing with the last admitted policy. An invalid
-                # current policy cannot authorize a dispatch.
-                current_policy = None
             ev, incident, publication = _commit_cycle(
                 engine, config, policy, observations, boot=boot, clock=clock, moment=moment,
                 offset=offset, observed=True, missed_cycles=missed)
-            if not stop.is_set() and current_policy is not None and "CLOCK_UNTRUSTED" not in ev.snapshot["reason_codes"]:
+            policy_status = "ADMITTED"
+            if not stop.is_set() and "CLOCK_UNTRUSTED" not in ev.snapshot["reason_codes"]:
                 try:
-                    current_policy = _policy(config, observed=True)
+                    reloader.check_dispatch(config, policy)
                 except ConfigError:
-                    current_policy = None
-                dispatch_time = datetime.now(timezone.utc)
-                drift = (dispatch_time - moment).total_seconds() - (monotonic() - sampled_at)
-                if current_policy is not None and not stop.is_set() and dispatch_time >= moment and abs(drift) <= 2:
-                    engine.dispatch(policy=current_policy, now=dispatch_time, transport=transport,
-                                    max_attempts=config["max_attempts"], stopping=stop.is_set)
+                    policy_status = "UNAVAILABLE"
+                else:
+                    dispatch_time = datetime.now(timezone.utc)
+                    drift = (dispatch_time - moment).total_seconds() - (monotonic() - sampled_at)
+                    if not stop.is_set() and dispatch_time >= moment and abs(drift) <= 2:
+                        engine.dispatch(policy=policy, now=dispatch_time, transport=transport,
+                                        max_attempts=config["max_attempts"], stopping=stop.is_set)
             report({"sequence": ev.snapshot["evaluation_sequence"], "basis": "OBSERVED",
                     "health": incident["operational"] if incident else ev.snapshot["operational"],
                     "liveness": ev.snapshot["liveness"], "readiness": ev.snapshot["readiness"],
                     "service_delivery": ev.snapshot["service_delivery"], "missed_cycles": missed,
+                    "config_digest": config.digest, "config_reload": config_reload,
                     "off_host_monitoring": "DISABLED", "primary_transport": "FAKE",
-                    "publication": publication, "policy": "ADMITTED" if current_policy else "UNAVAILABLE",
+                    "publication": publication, "policy": policy_status,
                     "fake_attempts": [claim.kind for claim in transport.calls],
                     "probes": [{k: p[k] for k in ("check_id", "outcome", "reason_code", "quality", "duration_ms")}
                                for p in ev.results]})
             transport.calls.clear()
             cycles += 1
+            interval = config["poll_interval_ms"] / 1000
             scheduled += interval
             now = monotonic()
             missed = int((now - scheduled) // interval) + 1 if now >= scheduled else 0

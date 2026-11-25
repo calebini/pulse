@@ -45,7 +45,7 @@ python3 -B scripts/validate_spec.py
 
 The first foreground implementation targets Linux. It reads the configured Spine health file, queries the system-scope `spine-worker.service` with read-only `systemctl show`, and uses the kernel clock synchronization state with a monotonic timer. Test the command from a private work directory with an isolated configuration and fresh state and archive paths. Use MC14 with `heartbeat.enabled=false` and a private MC15 policy whose enabled primary bindings use `fake-primary-v1`. Give Monitor read access to the health file under a trusted directory. This slice accepts file owners matching the Monitor UID or root.
 
-The [MC14 inventory fixture](../contracts/examples/valid/runtime-config.inventory-all-null.json) illustrates the three profile bindings and an inventory with no route-stage sources. Set the configured paths and remove any unneeded gateway binding when preparing the foreground test. The [MC15 fixture](../contracts/examples/valid/approved-route-policy.json) illustrates the private policy shape. A fake handoff needs an enabled fake binding and a current approval interval. Service-route evidence and other deferred profiles are reported as unknown during foreground polling.
+The [MC14 inventory fixture](../contracts/examples/valid/runtime-config.inventory-all-null.json) illustrates the three profile bindings and an inventory with no route-stage sources. Set the configured paths and remove any unneeded gateway binding when preparing the foreground test. The [MC15 fixture](../contracts/examples/valid/approved-route-policy.json) illustrates the private policy shape. A fake handoff needs an enabled fake binding and a current approval interval. Use the two-route fixture to add delivery evidence as described below.
 
 ```sh
 python3 -B scripts/pulse run --config /path/to/config/monitor.json --bootstrap --cycles 3
@@ -56,3 +56,17 @@ python3 -B scripts/pulse run --config /path/to/config/monitor.json
 Use `--bootstrap` for the first start with a new state directory. Later starts reuse that state. Replay and foreground stores have separate identities, so synthetic notices and evidence cannot supply foreground incident history. The command prints one JSON record per completed cycle, with probe outcomes and fake handoffs. When `--cycles` is omitted, use Ctrl+C or SIGTERM to stop the foreground process.
 
 The default cadence is five seconds. A probe has up to two seconds within the four-second collection deadline. A probe that exceeds its deadline produces `TIMEOUT`. At startup, timestamp-dependent claims wait for stable synchronized clock samples. A live worker can still report `DOWN` through its health file. Missing or stale file evidence yields `UNKNOWN` readiness. A previously confirmed outage can remain open during that gap.
+
+### Bind required route files
+
+Declare each required service route in MC14 `service_routes` and map its three stages to qualified FILE bindings. The foreground reader supports `service-route-assessment-v1` for an end-to-end producer that measures scheduling, dispatch and provider delivery. Pin each source path to the publisher when preparing the configuration. Use the [two-route MC14 example](../contracts/examples/valid/runtime-config.two-routes.json) for the binding shape.
+
+The foreground reader accepts MC03 1.0.0 service assessments from the pinned publisher profile. It requires `provenance.component=producer`, `basis=OBSERVED`, `build_id=service-route-assessment-v1`, and the configured host and service. It selects the single row for the route bound to that file. An assessment must be current within 30 seconds, and a positive or negative capability claim must carry evidence references. The publisher issues a unique ID for every completed assessment and advances `assessed_at` with it. Repeated reads of the same assessment cannot advance recovery. The [MC03 example](../contracts/examples/valid/delivery-capability.producer-a.json) illustrates the shape with replay provenance. Qualification of a production publisher and its file ownership settings remains a deployment gate.
+
+A missing, stale or rejected required file leaves the route visible with a coverage gap. For example, an available route and a silent route give a `PARTIAL` service assessment with individual rows `AVAILABLE` and `UNKNOWN`. After the silent route returns, Monitor requires a full new recovery window across all affected routes.
+
+### Reload the configuration
+
+Atomically replace the private configuration or policy file. For a coordinated config and policy update, write the new policy at a fresh private path first, then atomically replace the config with one that references it. Monitor admits the pair between polls, and each cycle uses a single immutable snapshot. Active config digests and reload results appear in the cycle output. An invalid edit or a timeout leaves the prior configuration and collection schedule active. Changes to the host, monitored service, state directory or archive root require a new invocation and compatible store. A change to the configured evidence binding resets the recovery window for the affected incident.
+
+Before dispatch, Monitor confirms that the policy file still matches the admitted policy. If the file changed during collection or became unreadable, fake dispatch waits for a subsequent admitted cycle.

@@ -1,6 +1,7 @@
 """Collect one bounded cycle of configured, read-only foreground observations."""
 from collections import deque
 from dataclasses import dataclass, field
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -11,10 +12,11 @@ import subprocess
 import sys
 from time import monotonic
 
+from .config import ConfigError, _decode
 from .evaluation import HostObservation
 
 
-FILE_PROFILE = "spine-tickerd-legacy-1"
+FILE_PROFILES = {"spine-tickerd-legacy-1", "service-route-assessment-v1"}
 PROCESS_PROFILE = "systemd-show-1"
 CLOCK_PROFILE = "kernel-clock-1"
 OUTPUT_LIMIT = 65536
@@ -23,13 +25,17 @@ ENV = {"LANG": "C", "LC_ALL": "C", "PATH": "/usr/bin:/bin"}
 WORKER = Path(__file__).with_name("probe_worker.py").resolve()
 
 
+def worker_command(kind, path=None):
+    command = [sys.executable, "-B", "-I", str(WORKER), kind]
+    return command if path is None else command + [str(path)]
+
+
 def command(binding):
     profile = binding["profile_id"]
-    worker = [sys.executable, "-B", "-I", str(WORKER)]
-    if profile == FILE_PROFILE:
-        return worker + ["spine-file", binding["source_path"]]
+    if profile in FILE_PROFILES:
+        return worker_command("source-file", binding["source_path"])
     if profile == CLOCK_PROFILE:
-        return worker + ["kernel-clock"]
+        return worker_command("kernel-clock")
     if profile == PROCESS_PROFILE and binding["unit_name"] == "spine-worker.service":
         return ["/usr/bin/systemctl", "show", "--no-pager",
                 "--property=ActiveState,SubState,Result,NRestarts,InvocationID", "--",
@@ -91,24 +97,36 @@ class HostProbes:
             return HostObservation("RESTART_STORM", outcome="FAIL", quality="FRESH", liveness="ALIVE")
         return HostObservation("PROCESS_RUNNING", outcome="PASS", quality="FRESH", liveness="ALIVE")
 
-    def _decode(self, probe, now):
+    def _result(self, probe, now, code):
         profile = probe.binding["profile_id"]
+        if profile in FILE_PROFILES:
+            try:
+                if code == 0:
+                    return HostObservation("SOURCE_READ", record=_decode(probe.output),
+                                           digest="sha256:" + sha256(probe.output).hexdigest())
+                if code == 2:
+                    error = json.loads(probe.output)
+                    return HostObservation(error["reason_code"], quality=error["quality"])
+            except ConfigError as exc:
+                return HostObservation(str(exc))
+            except (KeyError, ValueError, TypeError, RecursionError):
+                return HostObservation("PROBE_OUTPUT_INVALID")
+        if code != 0:
+            return HostObservation("PROBE_UNAVAILABLE")
         try:
             if profile == PROCESS_PROFILE:
                 return self._systemd(probe.binding["check_id"], probe.output, now)
             result = json.loads(probe.output)
-            if profile == FILE_PROFILE and "digest" in result:
-                return HostObservation("SOURCE_READ", record=result["record"], digest=result["digest"])
             if result.get("outcome") == "PASS" and profile == CLOCK_PROFILE:
                 return HostObservation("KERNEL_CLOCK_SYNCHRONIZED", outcome="PASS", quality="FRESH")
             return HostObservation(result["reason_code"], quality=result.get("quality", "INVALID"))
         except (KeyError, ValueError, TypeError, RecursionError):
             return HostObservation("PROBE_OUTPUT_INVALID")
 
-    def collect(self, config, stop):
+    def collect(self, config, stop, *, elapsed_before_probes=0):
         """Return one result per binding, or None if stopping an incomplete cycle."""
         cycle_started = monotonic()
-        cycle_deadline = cycle_started + min(4000, config["cycle_deadline_ms"]) / 1000
+        cycle_deadline = cycle_started + min(4000, config["cycle_deadline_ms"]) / 1000 - elapsed_before_probes
         probe_seconds = min(2000, config["probe_timeout_ms"]) / 1000
         bindings = list(config["source_bindings"])
         start = self.rotation % len(bindings) if bindings else 0
@@ -163,8 +181,7 @@ class HostProbes:
                             reason = "CYCLE_DEADLINE" if probe.deadline == cycle_deadline else "PROBE_TIMEOUT"
                             finish(probe, HostObservation(reason, outcome="TIMEOUT"), cancel=True)
                         elif probe.eof and (code := probe.process.poll()) is not None:
-                            sample = self._decode(probe, now) if code == 0 else HostObservation("PROBE_UNAVAILABLE")
-                            finish(probe, sample)
+                            finish(probe, self._result(probe, now, code))
                     if pending and len(running) + len(self.retired) < 4:
                         continue
                     if not running:

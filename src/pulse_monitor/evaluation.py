@@ -12,8 +12,8 @@ SEMANTIC = "spine-tickerd-legacy-1"
 ASSESSMENT = "service-route-assessment-v1"
 NATIVE = {"systemd-show-1": "SYSTEMD", "tcp-reachability-1": "TCP", "kernel-clock-1": "KERNEL"}
 STAGES = ("scheduling", "dispatch", "provider")
-REPLAY_MAX_AGE_MS = 30_000
-PINNED_ASSESSMENT_BUILD = "spec-fixture-v1"
+SOURCE_MAX_AGE_MS = 30_000
+ASSESSMENT_PUBLISHERS = {"SYNTHETIC": "spec-fixture-v1", "OBSERVED": "service-route-assessment-v1"}
 
 
 @dataclass
@@ -49,6 +49,13 @@ class ObservationClock:
     _previous: tuple[datetime, int] | None = None
     _baseline: tuple[datetime, int] | None = None
     _source_baselines: dict[str, datetime | None] = field(default_factory=dict)
+
+    def activate_bindings(self, previous, current):
+        bindings = {b["check_id"]: b for b in current}
+        for binding in previous:
+            check = binding["check_id"]
+            if binding != bindings.get(check):
+                self._source_baselines.pop(check, None)
 
     def observe(self, now, offset_ms, synchronized, poll_ms):
         if type(offset_ms) is not int or offset_ms < 0:
@@ -133,7 +140,7 @@ def _work_token(value):
 def _semantic(raw, now):
     validate_contract(raw, "spine-health-legacy")
     stamp = raw["snapshot_ts_utc"]
-    gap = _age_gap(now, stamp, min(REPLAY_MAX_AGE_MS, raw["max_health_age_ms"]))
+    gap = _age_gap(now, stamp, min(SOURCE_MAX_AGE_MS, raw["max_health_age_ms"]))
     if gap:
         return gap
     state = raw["state"]
@@ -150,11 +157,11 @@ def _semantic(raw, now):
     return result
 
 
-def _assessment(raw, now, host_id, service_id, route_id):
+def _assessment(raw, now, host_id, service_id, route_id, *, basis):
     validate_contract(raw, "delivery-capability")
     provenance = raw["provenance"]
-    if (provenance["component"] != "producer" or provenance["basis"] != "SYNTHETIC"
-            or provenance["build_id"] != PINNED_ASSESSMENT_BUILD
+    if (provenance["component"] != "producer" or provenance["basis"] != basis
+            or provenance["build_id"] != ASSESSMENT_PUBLISHERS[basis]
             or raw["subject"] != "service" or raw["host_id"] != host_id
             or raw["service_id"] != service_id):
         return _gap("ASSESSMENT_SCOPE_INVALID")
@@ -163,7 +170,7 @@ def _assessment(raw, now, host_id, service_id, route_id):
         return _gap("ROUTE_ROW_AMBIGUOUS" if rows else "ROUTE_ROW_ABSENT",
                     "INVALID" if rows else "MISSING")
     stamp = raw["assessed_at"]
-    gap = _age_gap(now, stamp, REPLAY_MAX_AGE_MS)
+    gap = _age_gap(now, stamp, SOURCE_MAX_AGE_MS)
     if gap:
         return gap
     row = rows[0]
@@ -195,7 +202,7 @@ def _native(raw, now, binding, host_id, service_id, config_digest):
         return {**_gap("PROBE_" + raw["quality"], raw["quality"]),
                 "outcome": "TIMEOUT" if raw["outcome"] == "TIMEOUT" else "UNKNOWN"}
     for stamp in (raw["observed_at"], raw.get("source_time", raw["observed_at"])):
-        gap = _age_gap(now, stamp, REPLAY_MAX_AGE_MS)
+        gap = _age_gap(now, stamp, SOURCE_MAX_AGE_MS)
         if gap:
             return gap
         if _parse(stamp) > now:
@@ -231,7 +238,7 @@ def _observe(binding, raw, now, host, service, route, config_digest):
         if profile == SEMANTIC and kind == "FILE":
             result = _semantic(raw, now)
         elif profile == ASSESSMENT and kind == "FILE" and route:
-            result = _assessment(raw, now, host, service, route)
+            result = _assessment(raw, now, host, service, route, basis="SYNTHETIC")
         elif NATIVE.get(profile) == kind:
             result = _native(raw, now, binding, host, service, config_digest)
         else:
@@ -243,19 +250,26 @@ def _observe(binding, raw, now, host, service, route, config_digest):
         return _gap("SOURCE_INVALID")
 
 
-def _host_observe(binding, sample, now):
+def _host_observe(binding, sample, now, host, service, route):
     if not isinstance(sample, HostObservation):
         return _gap("EVIDENCE_MISSING", "MISSING")
     fields = {"duration_ms": sample.duration_ms, "outcome": sample.outcome,
               "reason_code": sample.reason_code, "quality": sample.quality}
-    if sample.digest is not None and binding["profile_id"] == SEMANTIC:
-        try:
-            fields.update(_semantic(sample.record, now))
-            if "source_time" in fields and _parse(fields["source_time"]) > now:
-                fields = {"duration_ms": sample.duration_ms, **_gap("SOURCE_TIME_FUTURE")}
-        except (ConfigError, ValueError, OverflowError):
-            fields.update(_gap("SOURCE_INVALID"))
+    if sample.digest is not None:
+        profile = binding["profile_id"]
         fields["source_digest"] = sample.digest
+        try:
+            if profile == SEMANTIC:
+                source = _semantic(sample.record, now)
+            elif profile == ASSESSMENT and route is not None:
+                source = _assessment(sample.record, now, host, service, route, basis="OBSERVED")
+            else:
+                source = _gap("SOURCE_PROFILE_UNQUALIFIED", "INCOMPATIBLE")
+            if "source_time" in source and _parse(source["source_time"]) > now:
+                source = _gap("SOURCE_TIME_FUTURE")
+        except (ConfigError, ValueError, OverflowError):
+            source = _gap("SOURCE_INVALID")
+        fields.update(source)
     if sample.liveness is not None:
         fields["liveness"] = sample.liveness
     return fields
@@ -343,11 +357,11 @@ def evaluate_cycle(config: dict, policy: dict, observations: dict, *, now: datet
               "host_id": host, "service_id": service}
     probes = {}
     for check, binding in sorted(bindings.items()):
-        sample = observations.get(check)
+        sample, route = observations.get(check), route_by_check.get(check)
         if observed:
-            fields = _host_observe(binding, sample, now)
+            fields = _host_observe(binding, sample, now, host, service, route)
         else:
-            fields = _observe(binding, sample, now, host, service, route_by_check.get(check), config_digest)
+            fields = _observe(binding, sample, now, host, service, route, config_digest)
         probes[check] = {**common, "contract": "pulse.probe-result",
                          "id": "probe:" + _hash(_encode([cycle, check])),
                          "check_id": check, "required": binding["required"],

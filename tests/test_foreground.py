@@ -1,5 +1,8 @@
 """Exercise the real foreground scheduler and bounded adapters in private stores."""
+from contextlib import closing
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import json
 from pathlib import Path
 import signal
@@ -11,10 +14,13 @@ from threading import Event, Timer
 from time import monotonic
 import unittest
 from unittest.mock import patch
+import uuid
 
 from pulse_monitor.cli import foreground, inspect_health, replay
-from pulse_monitor.config import ConfigError, load_config
+from pulse_monitor.config import ConfigError, load_config, load_policy
+from pulse_monitor.config_reload import ConfigReload
 from pulse_monitor.demo import example
+from pulse_monitor.evaluation import evaluate_cycle
 from pulse_monitor.probes import HostProbes, command
 
 
@@ -24,6 +30,27 @@ PROCESS = ("ActiveState=active\nSubState=running\nResult=success\n"
 
 def child(code):
     return [sys.executable, "-B", "-I", "-c", code]
+
+
+class PollClock:
+    """Advance the scheduler's wall and monotonic clocks while running real adapters."""
+
+    def __init__(self):
+        self.epoch = datetime.now(timezone.utc)
+        self.elapsed = 0.0
+
+    def now(self, tz):
+        return (self.epoch + timedelta(seconds=self.elapsed)).astimezone(tz)
+
+    def monotonic(self):
+        return self.elapsed
+
+    def wait(self, seconds):
+        self.elapsed += seconds
+        return False
+
+    def is_set(self):
+        return False
 
 
 class ForegroundMonitor(unittest.TestCase):
@@ -77,6 +104,211 @@ class ForegroundMonitor(unittest.TestCase):
         if binding["source_kind"] == "KERNEL":
             return child('print(\'{"outcome":"PASS","reason_code":"KERNEL_CLOCK_SYNCHRONIZED"}\')')
         return command(binding)
+
+    def add_service_routes(self):
+        inventory = example("runtime-config.two-routes")
+        self.config["service_routes"] = inventory["service_routes"]
+        sources = [b for b in inventory["source_bindings"] if b["profile_id"] == "service-route-assessment-v1"]
+        self.route_paths = {}
+        for binding in sources:
+            route = "reminders-" + binding["check_id"][-1]
+            path = self.source.parent / (route + ".json")
+            self.route_paths[route] = path
+            binding["source_path"] = str(path)
+            self.config["source_bindings"].append(binding)
+        self.config.update(poll_interval_ms=5000, probe_timeout_ms=2000, cycle_deadline_ms=4000)
+        self.write(self.config_path, self.config)
+
+    def route_record(self, route, stamp, sequence):
+        record = example("delivery-capability.producer-a")
+        record.update(id=f"assessment:{route}:{sequence}", assessed_at=stamp, created_at=stamp)
+        record["provenance"].update(basis="OBSERVED", build_id="service-route-assessment-v1")
+        record["routes"][0]["route_id"] = route
+        return record
+
+    def publish_cycle(self, clock, sequence, *, down=False, silent=False, advance=0):
+        stamp = self.stamp(clock.now(timezone.utc) + timedelta(seconds=advance))
+        semantic = example("spine-health-legacy")
+        semantic["snapshot_ts_utc"] = stamp
+        if not down:
+            semantic.update(state="UP", is_ready=True, last_successful_cycle_id=f"work-{sequence}",
+                            last_failure_reason=None)
+        self.write(self.source, semantic)
+        for route, path in self.route_paths.items():
+            if silent and route == "reminders-b":
+                path.unlink(missing_ok=True)
+            else:
+                self.write(path, self.route_record(route, stamp, sequence))
+
+    def run_on_clock(self, clock, cycles, report, *, probes=None):
+        probes = probes or HostProbes(command_for=self.fixture_command)
+        with patch("pulse_monitor.cli.datetime", clock), patch("pulse_monitor.cli.monotonic", clock.monotonic):
+            self.assertEqual(foreground(self.config_path, bootstrap=True, stop=clock, report=report,
+                                        cycle_limit=cycles, probes=probes), 0)
+
+    def test_silent_required_route_blocks_recovery_until_new_full_window(self):
+        self.add_service_routes()
+        clock = PollClock()
+        self.publish_cycle(clock, 1, down=True)
+        reports = []
+
+        def report(cycle):
+            reports.append(cycle)
+            sequence = cycle["sequence"] + 1
+            if sequence <= 30:
+                self.publish_cycle(clock, sequence, down=sequence == 2, silent=4 <= sequence <= 17, advance=5)
+
+        self.run_on_clock(clock, 30, report)
+        self.assertEqual(reports[1]["fake_attempts"], ["OPEN"])
+        self.assertEqual(reports[2]["health"], "RECOVERING")
+        self.assertEqual(reports[16]["service_delivery"], "PARTIAL")
+        self.assertNotIn(reports[16]["health"], {"UP", "RECOVERING"})
+        self.assertTrue(all(r["off_host_monitoring"] == "DISABLED" and r["primary_transport"] == "FAKE" for r in reports))
+        self.assertEqual([(r["sequence"], r["fake_attempts"]) for r in reports if r["fake_attempts"]],
+                         [(2, ["OPEN"]), (30, ["RESOLVED"])])
+        self.assertTrue(all(r["health"] == "RECOVERING" for r in reports[17:29]))
+        with sqlite3.connect(self.state / "pulse.sqlite") as db:
+            assessments, probes = db.execute("SELECT assessments, probes FROM evaluations WHERE seq=17").fetchone()
+            evidence, = db.execute("SELECT evidence FROM transitions WHERE state='RESOLVED'").fetchone()
+            episode_count, = db.execute("SELECT count(*) FROM episodes").fetchone()
+        rows = json.loads(assessments)[0]["routes"]
+        self.assertEqual([(r["route_id"], r["capability"]) for r in rows],
+                         [("reminders-a", "AVAILABLE"), ("reminders-b", "UNKNOWN")])
+        missing = next(p for p in json.loads(probes) if p["check_id"] == "service.delivery-b")
+        self.assertEqual((missing["outcome"], missing["quality"], missing["evidence_refs"]), ("UNKNOWN", "MISSING", []))
+        evidence = json.loads(evidence)
+        self.assertEqual((episode_count, evidence["successful_samples"], evidence["window_ms"]), (1, 3, 60000))
+        self.assertEqual([int(ref.rsplit(":", 1)[-1]) for ref in evidence["snapshot_refs"]], [18, 19, 30])
+
+    def test_reload_admits_whole_pair_at_boundary_and_restarts_recovery_after_rebinding(self):
+        self.add_service_routes()
+        clock = PollClock()
+        initial_digest = load_config(self.config_path).digest
+        new_path = self.source.parent / "replacement-b.json"
+        policy_path = self.policy_path.with_name("replacement-policy.json")
+        candidate = deepcopy(self.config)
+        candidate["route_policy_path"] = str(policy_path)
+        candidate["source_bindings"][-1]["source_path"] = str(new_path)
+        self.publish_cycle(clock, 1, down=True)
+        reports = []
+        applied_digest = None
+
+        def report(cycle):
+            nonlocal applied_digest
+            reports.append(cycle)
+            sequence = cycle["sequence"]
+            if sequence == 3:
+                bad = deepcopy(candidate)
+                bad["service_routes"][-1]["stage_sources"]["provider"] = "missing.check"
+                self.write(self.config_path, bad)
+            elif sequence == 4:
+                self.write(self.config_path, candidate)  # policy still absent
+            elif sequence == 5:
+                self.write(policy_path, json.loads(self.policy_path.read_bytes()))
+                applied_digest = load_config(self.config_path).digest
+            elif sequence == 6:
+                self.write(self.config_path, dict(candidate, state_dir=str(self.state.with_name("replacement-state"))))
+            elif sequence == 7:
+                self.write(self.config_path, dict(candidate, heartbeat={"enabled": True}))
+            elif sequence == 8:
+                self.write(self.config_path, candidate)
+            self.publish_cycle(clock, sequence + 1, down=sequence == 1, advance=5)
+            self.write(new_path, self.route_record("reminders-b", self.stamp(clock.now(timezone.utc) + timedelta(seconds=5)),
+                                                   f"new-{sequence + 1}"))
+
+        self.run_on_clock(clock, 18, report)
+        self.assertEqual([r["config_reload"]["status"] for r in reports[:9]],
+                         ["STARTUP", "UNCHANGED", "UNCHANGED", "REJECTED", "REJECTED",
+                          "APPLIED", "REJECTED", "REJECTED", "UNCHANGED"])
+        self.assertEqual(reports[3]["config_reload"]["reason_code"], "UNBOUND_OR_OPTIONAL_CHECK")
+        self.assertEqual(reports[4]["config_reload"]["reason_code"], "FILE_UNAVAILABLE")
+        self.assertEqual(reports[6]["config_reload"]["reason_code"], "RELOAD_STORE_IDENTITY_CHANGED")
+        self.assertTrue(all(r["config_digest"] == initial_digest for r in reports[:5]))
+        self.assertTrue(all(r["config_digest"] == applied_digest for r in reports[5:]))
+        self.assertTrue(all(r["off_host_monitoring"] == "DISABLED" for r in reports))
+        self.assertEqual([(r["sequence"], r["fake_attempts"]) for r in reports if r["fake_attempts"]],
+                         [(2, ["OPEN"]), (18, ["RESOLVED"])])
+        with sqlite3.connect(self.state / "pulse.sqlite") as db:
+            old, new = [json.loads(row[0]) for row in db.execute("SELECT probes FROM evaluations WHERE seq IN (5,6) ORDER BY seq")]
+            evidence, = db.execute("SELECT evidence FROM transitions WHERE state='RESOLVED'").fetchone()
+        for probes, path_id in ((old, "5"), (new, "new-6")):
+            route = next(p for p in probes if p["check_id"] == "service.delivery-b")
+            self.assertEqual(route["evidence_refs"], [f"assessment:reminders-b:{path_id}"])
+        self.assertEqual([int(ref.rsplit(":", 1)[-1]) for ref in json.loads(evidence)["snapshot_refs"]], [6, 7, 18])
+
+    def test_policy_replaced_during_poll_fences_fake_dispatch(self):
+        clock = PollClock()
+        initial = example("spine-health-legacy")
+        initial["snapshot_ts_utc"] = self.stamp(clock.now(timezone.utc))
+        self.write(self.source, initial)
+        policy = json.loads(self.policy_path.read_bytes())
+        initial_digest = load_policy(self.policy_path).digest
+        reports = []
+        replaced = False
+
+        def command_for(binding):
+            nonlocal replaced
+            if clock.elapsed == 1 and not replaced:
+                policy["routes"][0]["enabled"] = False
+                policy["policy_revision"] += 1
+                self.write(self.policy_path, policy)
+                replaced = True
+            return self.fixture_command(binding)
+
+        def report(cycle):
+            reports.append(cycle)
+            record = example("spine-health-legacy")
+            record["snapshot_ts_utc"] = self.stamp(clock.now(timezone.utc) + timedelta(seconds=1))
+            self.write(self.source, record)
+
+        self.run_on_clock(clock, 3, report, probes=HostProbes(command_for=command_for))
+        self.assertEqual(reports[1]["health"], "DOWN")
+        self.assertEqual(reports[1]["policy"], "UNAVAILABLE")
+        self.assertEqual(reports[2]["config_reload"]["status"], "APPLIED")
+        self.assertEqual([notice for r in reports for notice in r["fake_attempts"]], [])
+        with sqlite3.connect(self.state / "pulse.sqlite") as db:
+            state, digest = db.execute("SELECT state,policy_digest FROM notices").fetchone()
+        self.assertEqual((state, digest), ("CANCELLED", initial_digest))
+
+    def test_foreground_route_file_checks_publisher_scope_and_selects_one_row(self):
+        self.add_service_routes()
+        config = load_config(self.config_path)
+        policy = load_policy(self.policy_path)
+        probes = HostProbes(command_for=self.fixture_command)
+        self.addCleanup(probes.close)
+        clock = PollClock()
+        self.publish_cycle(clock, 1)
+        path = self.route_paths["reminders-a"]
+        record = json.loads(path.read_bytes())
+
+        def check(mutator, expected):
+            sample = deepcopy(record)
+            mutator(sample)
+            self.write(path, sample)
+            inputs = probes.collect(config, Event())
+            evaluation = evaluate_cycle(config, policy, inputs, now=clock.now(timezone.utc), boot_id=str(uuid.uuid4()),
+                                        sequence=1, config_digest=config.digest, observed=True)
+            row = next(p for p in evaluation.results if p["check_id"] == "service.delivery-a")
+            self.assertEqual(row["reason_code"], expected)
+            self.assertEqual(row["source_digest"], "sha256:" + sha256(path.read_bytes()).hexdigest())
+
+        check(lambda r: r.update(capability="UNAVAILABLE"), "QUALIFIED_ROUTE_AVAILABLE")
+        check(lambda r: r["provenance"].update(basis="SYNTHETIC", build_id="spec-fixture-v1"),
+              "ASSESSMENT_SCOPE_INVALID")
+        check(lambda r: r["provenance"].update(build_id="unqualified-publisher"), "ASSESSMENT_SCOPE_INVALID")
+        check(lambda r: r.update(host_id="other-host"), "ASSESSMENT_SCOPE_INVALID")
+        check(lambda r: r["routes"][0].update(route_id="reminders-b"), "ROUTE_ROW_ABSENT")
+        check(lambda r: r["routes"].append(r["routes"][0]), "ROUTE_ROW_AMBIGUOUS")
+        check(lambda r: r.update(assessed_at=self.stamp(clock.now(timezone.utc) + timedelta(seconds=1))),
+              "SOURCE_TIME_FUTURE")
+
+    def test_hung_config_read_times_out(self):
+        with closing(ConfigReload(self.config_path)) as reload, \
+                patch("pulse_monitor.config_reload.worker_command", return_value=child("import time; time.sleep(30)")):
+            start = monotonic()
+            with self.assertRaisesRegex(ConfigError, "CONFIG_READ_TIMEOUT"):
+                reload.admit()
+            self.assertLess(monotonic() - start, 3)
 
     def test_observed_down_with_live_process_stale_and_missing_then_timeout(self):
         self.sample()
@@ -229,7 +461,7 @@ class ForegroundMonitor(unittest.TestCase):
         policy = json.loads(self.policy_path.read_bytes())
         policy["routes"][0]["primary"]["profile_id"] = "openclaw-send-2026.6.6-1"
         self.write(self.policy_path, policy)
-        with patch("pulse_monitor.probes.subprocess.Popen", side_effect=AssertionError("probe started")):
+        with patch("pulse_monitor.probes.HostProbes.collect", side_effect=AssertionError("probe started")):
             with self.assertRaisesRegex(ConfigError, "FAKE_PRIMARY_REQUIRED"):
                 foreground(self.config_path, bootstrap=True, stop=Event(), report=lambda _: None, cycle_limit=1)
             self.config["heartbeat"]["enabled"] = True

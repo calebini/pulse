@@ -44,9 +44,9 @@ class Snapshot(_FrozenDict):
 
     __slots__ = ("_digest",)
 
-    def __init__(self, document, raw):
+    def __init__(self, document, digest):
         super().__init__((key, _freeze(value)) for key, value in document.items())
-        self._digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+        self._digest = digest
 
     @property
     def digest(self):
@@ -224,7 +224,7 @@ def _load(path, schema_name):
     raw = _bounded_read(path, _CONFIG_LIMIT, True)
     record = _decode(raw)
     validate_contract(record, schema_name)
-    return Snapshot(record, raw)
+    return Snapshot(record, "sha256:" + hashlib.sha256(raw).hexdigest())
 
 
 def _locator(path):
@@ -309,4 +309,12 @@ def load_policy(path):
     for rule in policy["suppression"]:
         if _utc(rule["expires_at"]) - _utc(policy["created_at"]) > timedelta(hours=24):
             raise ConfigError("INVALID_SUPPRESSION_INTERVAL")
+    return policy
+
+
+def load_fake_policy(path):
+    policy = load_policy(path)
+    if any(r["enabled"] and r.get("primary") and r["primary"]["profile_id"] != "fake-primary-v1"
+           for r in policy["routes"]):
+        raise ConfigError("FAKE_PRIMARY_REQUIRED")
     return policy

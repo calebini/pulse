@@ -2,12 +2,12 @@
 
 **Done.** Standalone Monitor can follow a synthetic outage through recovery, persist the incident across a restart, and send opening and resolution notices to a fake primary transport. All 55 tests passed on macOS and Linux. The implementation evidence below records those results.
 
-**Next.** Connect the configured service-route evidence sources to the foreground loop and support configuration reload between cycles. Keep heartbeats disabled and use the fake primary throughout this milestone.
+**Next.** Run the foreground outage and recovery exercise across a Monitor process restart. Verify that one durable episode keeps its original opening notice and earns one resolution only after both routes recover. Keep heartbeats disabled and use the fake primary.
 
 ## Steps to a Monitor that polls the host
 
 1. **Done. Build the polling loop and the first read-only probes.** The foreground command uses Spine’s public health file, worker process properties and the kernel clock. Tests observed `DOWN` while the worker remained alive, `UNKNOWN` readiness for a stale or missing file, and a timed-out process probe followed by a successful next poll. The controlled outage produced one fake opening notice. [Foreground verification](evidence/foreground-step1.json) · [Run Monitor](standalone-monitor.md#poll-the-host-in-the-foreground)
-2. **Read evidence for every configured service route.** Connect the sources named in the versioned configuration. Verify that when one of two required routes stops reporting, the other route’s success cannot clear the incident. Exercise configuration reload between cycles, including a rejected edit that leaves the last valid configuration active.
+2. **Done. Read evidence for every configured service route.** In the foreground test, one required route stayed silent for 70 seconds. The other stayed available and Monitor kept the incident open. The restored route began a new 60-second recovery window before the fake resolution. Config and policy reload together at a poll boundary. Rejected edits retain the active pair, and a changed route binding starts a fresh recovery window. [Step 2 verification](evidence/foreground-step2.json)
 3. **Prove the full path with a controlled outage.** Drive the polling loop against a test service, observe one opening notice, and restart Monitor while the incident is open. Restore the service and both routes. Expect the same incident ID, no duplicate opening notice, and one fake resolution after at least three progressing observations spanning 60 seconds from the first healthy sample. A failed required observation interrupts recovery.
 
 **After the polling milestone.** Complete the remaining incident classes, inspection commands, periodic updates, retention and storage-pressure handling. Before live delivery, qualify the OpenClaw sender and approved destinations. Before release, record conformance and operator usefulness results. Production integration and deployment require separate approval.
@@ -43,7 +43,7 @@ R4 introduced operational roles for destinations and approvals. Approved-route p
 | Scope | Check and evidence |
 |---|---|
 | Offline checks at R7 (C01, C24 and C25) | The [validation report](evidence/validation-final.json) records the schema, fixture, identity, signing-vector, link and inventory checks performed against this revision. |
-| Monitor behavior | The replay exercises disabled-mode admission and synthetic incidents. Foreground polling now collects Spine file, process and clock evidence. The service-route file adapters and atomic runtime-config reload remain open. First-ACK behavior belongs to the deferred paired profile. |
+| Monitor behavior | The replay exercises disabled-mode admission and synthetic incidents. Foreground polling collects Spine file, process, clock and qualified route evidence. It activates config and policy snapshots together between polls. Foreground restart through verified recovery remains the next test. First-ACK behavior belongs to the deferred paired profile. |
 | Integration and usefulness | Qualify the primary transport and authorized destinations, then perform the applicable [conformance checks](../specs/conformance/requirements.md) and [usefulness trials](../specs/conformance/usefulness.md). Cross-host testing and fallback-provider qualification belong to the paired deployment. |
 
 ## First standalone implementation
