@@ -1,7 +1,10 @@
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -41,6 +44,47 @@ class ConfigAdmission(unittest.TestCase):
                     snapshot["service_routes"][0]["stage_sources"]["scheduling"] = None
                 with self.assertRaises(TypeError):
                     snapshot["source_bindings"].clear()
+
+    def test_openclaw_host_binding_check_is_read_only_and_redacts_inputs(self):
+        config = fixture("runtime-config")
+        policy_path = self.path.parent / "routes.json"
+        config.update(route_policy_path=str(policy_path), state_dir=str(self.root / "state"),
+                      artifact_root=str(self.root / "archive"))
+        self.write(config)
+        address = b"offline-private-recipient"
+        destination = self.path.parent / "target"
+        destination.write_bytes(address)
+        destination.chmod(0o600)
+        policy = fixture("approved-route-policy")
+        route = policy["routes"][0]
+        now = datetime.now(timezone.utc)
+        route["approval"].update(approved_at=(now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                 expires_at=(now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        route["primary"]["destination_digest"] = "sha256:" + hashlib.sha256(address).hexdigest()
+        policy_path.write_text(json.dumps(policy))
+        policy_path.chmod(0o600)
+        cmd = [sys.executable, "-IB", str(EXAMPLES.parents[1] / "scripts/check_openclaw_binding.py"),
+               "--config", str(self.path), "--route", route["route_id"], "--destination-file", str(destination)]
+
+        def check(status):
+            files = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+            run = subprocess.run(cmd, capture_output=True)
+            self.assertEqual(run.returncode, status, run.stderr)
+            self.assertEqual(run.stderr, b"")
+            for private in (address, str(self.root).encode(), route["primary"]["credential_ref"].encode()):
+                self.assertNotIn(private, run.stdout)
+            self.assertEqual(files, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+            self.assertFalse(Path(config["state_dir"]).exists())
+            return json.loads(run.stdout)
+
+        match = check(0)
+        self.assertEqual((match["result"], match["heartbeat_enabled"], match["route_enabled"]), ("MATCH", False, False))
+        destination.write_bytes(address + b"\n")
+        self.assertEqual(check(2)["reason"], "DESTINATION_DIGEST_MISMATCH")
+        destination.write_bytes(address)
+        route["approval"]["expires_at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        policy_path.write_text(json.dumps(policy))
+        self.assertEqual(check(2)["reason"], "APPROVAL_OUTSIDE_VALIDITY_WINDOW")
 
     def test_strict_json_and_bounded_reads(self):
         for raw in (b'{"a":{"b":1,"b":2}}', b'{"n":NaN}', b'{"n":Infinity}',
