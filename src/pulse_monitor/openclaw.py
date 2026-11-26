@@ -91,12 +91,20 @@ def _gateway_send(command, request, channel, destination):
         return _receipt(request, "SAFE_RETRY", reason, safe_retry_proof="NOT_INVOKED")
     if reason != "GATEWAY_RESULT":
         return _receipt(request, "UNKNOWN", reason)
-    if (not isinstance(result, dict) or result.keys() - {"messageId", "channel", "to", "runId"}
+    allowed_fields = {"messageId", "channel", "to", "runId"}
+    if channel == "whatsapp":
+        allowed_fields.add("toJid")
+    if (not isinstance(result, dict) or result.keys() - allowed_fields
             or not _meaningful_ref(result.get("messageId"), request)
             or result.get("channel", channel) != channel or result.get("to", destination) != destination
             or ("runId" in result and not isinstance(result["runId"], str))):
         return _receipt(request, "UNKNOWN", "GATEWAY_RESULT_INVALID")
     ref = result["messageId"]
+    if channel == "whatsapp":
+        if "toJid" in result and (result.get("channel") != channel or result["toJid"] != destination):
+            return _receipt(request, "UNKNOWN", "GATEWAY_RESULT_INVALID")
+        if destination in ref:
+            return _receipt(request, "UNKNOWN", "GATEWAY_RESULT_INVALID")
     return _receipt(request, "ACCEPTED", "PROVIDER_ACCEPTED", provider_ref=ref, provider_ref_digest=digest(ref))
 
 

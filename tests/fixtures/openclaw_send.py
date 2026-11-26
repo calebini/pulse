@@ -35,7 +35,7 @@ def main(args):
     params = json.loads(args[6])
     if set(params) != {"channel", "to", "message", "idempotencyKey"} or not all(params.values()):
         return 2
-    if mode in {"accept", "warn-and-accept", "lost-reply", "hang-after-send"}:
+    if mode in {"accept", "warn-and-accept", "lost-reply", "hang-after-send", "wrong-jid"}:
         ref = effect(directory, params) if directory else "Msg-" + uuid.uuid4().hex
         if mode == "lost-reply":
             return 7
@@ -44,7 +44,12 @@ def main(args):
             return 7
         if mode == "warn-and-accept":
             print("test warning", file=sys.stderr)
-        print(json.dumps({"messageId": ref, "channel": params["channel"], "to": params["to"]}))
+        result = {"messageId": ref, "channel": params["channel"]}
+        if params["channel"] == "whatsapp":
+            result["toJid"] = "222-2@g.us" if mode == "wrong-jid" else params["to"]
+        else:
+            result["to"] = params["to"]
+        print(json.dumps(result))
     elif mode in {"rate-limit", "server-error", "partial"}:
         failures = {"rate-limit": {"status": 429, "retryAfterSeconds": 3600},
                     "server-error": {"status": 503}, "partial": {"partial": True}}

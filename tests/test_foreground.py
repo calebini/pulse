@@ -161,10 +161,11 @@ class ForegroundMonitor(unittest.TestCase):
             self.assertEqual(foreground(self.config_path, bootstrap=bootstrap, stop=clock, report=report,
                                         cycle_limit=cycles, probes=probes, transport=transport), 0)
 
-    def prepare_local_sender(self):
+    def prepare_local_sender(self, *, dest="Offline-Recipient", channel=None):
         policy = json.loads(self.policy_path.read_bytes())
         primary = policy["routes"][0]["primary"]
-        dest = "Offline-Recipient"
+        if channel is not None:
+            primary["channel"] = channel
         primary.update(profile_id=LOCAL_OPENCLAW_PROFILE, credential_ref="local-test",
                        destination_digest="sha256:" + sha256(dest.encode()).hexdigest())
         directory = self.policy_path.parent / "test-destinations"
@@ -262,6 +263,54 @@ class ForegroundMonitor(unittest.TestCase):
                 self.assertEqual(receipt["reason_code"], reason)
                 self.assertEqual(receipt["outcome"], "ACCEPTED" if mode == "warn-and-accept" else "UNKNOWN")
                 self.assertNotIn("safe_retry_proof", receipt)
+
+    def exercise_whatsapp_receipt(self, mode):
+        destination = "111-1@g.us"
+        self.prepare_local_sender(dest=destination, channel="whatsapp")
+        directory, command = self.local_trial(mode)
+        reports = []
+        with patch("pulse_monitor.openclaw.LOCAL_COMMAND", command):
+            self.run_on_clock(PollClock(), 3, reports.append, transport=LocalOpenClawTransport())
+            self.assertTrue(all(r["off_host_monitoring"] == "DISABLED" for r in reports))
+            effect = json.loads((directory / "effects.jsonl").read_text())
+            with closing(sqlite3.connect(self.state / "pulse.sqlite")) as db:
+                raw_receipt, = db.execute("SELECT receipt FROM transport_attempts").fetchone()
+            receipt = json.loads(raw_receipt)
+            self.assertNotIn("@g.us", raw_receipt)
+            if mode == "accept":
+                self.assertEqual((receipt["outcome"], receipt["provider_ref"]), ("ACCEPTED", effect["id"]))
+                self.assertEqual(receipt["provider_ref_digest"], "sha256:" + sha256(effect["id"].encode()).hexdigest())
+            else:
+                self.assertEqual((receipt["outcome"], receipt["reason_code"]), ("UNKNOWN", "GATEWAY_RESULT_INVALID"))
+                self.assertNotIn("provider_ref", receipt)
+                self.assertNotIn("safe_retry_proof", receipt)
+                self.verify_openclaw_restart(directory, effect, "GATEWAY_RESULT_INVALID")
+
+    def test_openclaw_whatsapp_matching_tojid_accepts_provider_id(self):
+        self.exercise_whatsapp_receipt("accept")
+
+    def test_openclaw_whatsapp_mismatched_tojid_freezes_replay(self):
+        self.exercise_whatsapp_receipt("wrong-jid")
+
+    def test_openclaw_whatsapp_tojid_mapping_is_narrow(self):
+        destination = "111-1@g.us"
+        base = {"messageId": "Msg-Ab12", "toJid": destination}
+        cases = [
+            ("whatsapp", base),
+            ("test-channel", dict(base, channel="test-channel")),
+            ("whatsapp", dict(base, channel="test-channel")),
+            ("whatsapp", dict(base, channel="whatsapp", to="222-2@g.us")),
+            ("whatsapp", dict(base, channel="whatsapp", toJid=None)),
+            ("whatsapp", dict(base, channel="whatsapp", error="partial")),
+            ("whatsapp", dict(base, channel="whatsapp", messageId="unknown")),
+            ("whatsapp", dict(base, channel="whatsapp", messageId="Msg-" + destination)),
+        ]
+        for channel, result in cases:
+            with self.subTest(channel=channel, result=result), patch(
+                    "pulse_monitor.openclaw._invoke", return_value=("GATEWAY_RESULT", result)):
+                receipt = _gateway_send(LOCAL_COMMAND, example("transport-request"), channel, destination)
+                self.assertEqual((receipt["outcome"], receipt["reason_code"]), ("UNKNOWN", "GATEWAY_RESULT_INVALID"))
+                self.assertNotIn("provider_ref", receipt)
 
     def test_openclaw_timeout_keeps_polling_and_restart_freezes_unknown(self):
         self.prepare_local_sender()
