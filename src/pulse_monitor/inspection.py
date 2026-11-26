@@ -6,7 +6,7 @@ import sqlite3
 from time import monotonic
 
 from . import artifacts, conditions
-from .config import ConfigError, validate_contract
+from .config import ConfigError, LOCAL_OPENCLAW_PROFILE, validate_contract
 from .engine import _stamp
 
 
@@ -60,9 +60,14 @@ def _detail(db, operation, ref):
                           FROM notices WHERE notification_key=?""", (key,))
         for field in ("created_at", "expires_at"):
             row[field] = _stamp(row[field])
-        row["attempts"] = [dict(attempt) for attempt in db.execute(
-            """SELECT ordinal,COALESCE(outcome,'IN_FLIGHT') AS outcome FROM attempts
-               WHERE notification_key=? ORDER BY ordinal LIMIT 3""", (key,))]
+        row["attempts"] = []
+        for attempt in db.execute("""SELECT attempt_id,binding,ordinal,COALESCE(outcome,'IN_FLIGHT') AS outcome
+                                      FROM attempts WHERE notification_key=? ORDER BY ordinal LIMIT 3""", (key,)):
+            summary = {"ordinal": attempt["ordinal"], "outcome": attempt["outcome"]}
+            if json.loads(attempt["binding"])[2] == LOCAL_OPENCLAW_PROFILE:
+                audit = _one(db, "SELECT attempt FROM transport_attempts WHERE attempt_id=?", (attempt["attempt_id"],))
+                summary["reason_code"] = json.loads(audit["attempt"])["reason_code"]
+            row["attempts"].append(summary)
         return row
     raise ConfigError("INVALID_RECORD_REF")
 

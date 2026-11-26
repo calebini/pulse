@@ -13,6 +13,10 @@ from .delivery import digest, encode
 from .config import ConfigError, LOCAL_OPENCLAW_PROFILE, _bounded_read, _decode, validate_contract
 
 
+LOCAL_COMMAND = (sys.executable, "-I", "-B",
+                 str(Path(__file__).resolve().parents[2] / "tests/fixtures/openclaw_send.py"))
+
+
 def _meaningful_ref(value, request):
     if not isinstance(value, str) or not re.fullmatch(r"[!-~]{1,256}", value):
         return False
@@ -110,5 +114,4 @@ class LocalOpenClawTransport:
             return _receipt(request, "FAILED", "DESTINATION_UNAVAILABLE")
         if not destination or not destination.isprintable() or digest(destination) != primary["destination_digest"]:
             return _receipt(request, "FAILED", "DESTINATION_MISMATCH")
-        shim = Path(__file__).resolve().parents[2] / "tests/fixtures/openclaw_send.py"
-        return _gateway_send([sys.executable, "-I", "-B", str(shim)], request, primary["channel"], destination)
+        return _gateway_send(LOCAL_COMMAND, request, primary["channel"], destination)

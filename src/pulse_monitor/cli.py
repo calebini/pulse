@@ -174,11 +174,16 @@ def foreground(config_path, *, bootstrap, stop, report, cycle_limit=None, probes
                     return None
                 return dispatch_time
 
+            interval = config["poll_interval_ms"] / 1000
+            cycle_deadline = scheduled + config["cycle_deadline_ms"] / 1000
             dispatch_count = 0
             if not stop.is_set() and "CLOCK_UNTRUSTED" not in ev.snapshot["reason_codes"]:
                 dispatch_count = engine.dispatch(policy=policy, now=moment, transport=transport,
                                                  max_attempts=config["max_attempts"], stopping=stop.is_set,
-                                                 authorize=authorize, policy_path=config["route_policy_path"])
+                                                 authorize=authorize, policy_path=config["route_policy_path"],
+                                                 wait_seconds=max(0, cycle_deadline - monotonic()) if rehearsal else None)
+            elif rehearsal:
+                engine.finish_send(policy=policy, now=moment, max_attempts=config["max_attempts"], timeout=0)
             maintenance = retention.run(config, ev.snapshot, publication, policy.digest)
             report({"sequence": ev.snapshot["evaluation_sequence"], "basis": "OBSERVED",
                     "health": incident["operational"] if incident else ev.snapshot["operational"],
@@ -194,11 +199,11 @@ def foreground(config_path, *, bootstrap, stop, report, cycle_limit=None, probes
             if not rehearsal:
                 transport.calls.clear()
             cycles += 1
-            interval = config["poll_interval_ms"] / 1000
             scheduled += interval
             now = monotonic()
             missed = int((now - scheduled) // interval) + 1 if now >= scheduled else 0
             scheduled += missed * interval
+        engine.finish_send(policy=policy, now=datetime.now(timezone.utc), max_attempts=config["max_attempts"])
         return 3 if publication == "UNAVAILABLE" else 0
 
 

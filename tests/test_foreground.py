@@ -23,7 +23,7 @@ from pulse_monitor.config import ConfigError, LOCAL_OPENCLAW_PROFILE, load_confi
 from pulse_monitor.config_reload import ConfigReload
 from pulse_monitor.demo import example
 from pulse_monitor.evaluation import evaluate_cycle
-from pulse_monitor.openclaw import LocalOpenClawTransport, _invoke
+from pulse_monitor.openclaw import LOCAL_COMMAND, LocalOpenClawTransport, _gateway_send, _invoke
 from pulse_monitor.probes import HostProbes, command
 
 
@@ -154,10 +154,11 @@ class ForegroundMonitor(unittest.TestCase):
             else:
                 self.write(path, self.route_record(route, stamp, sequence))
 
-    def run_on_clock(self, clock, cycles, report, *, probes=None, transport=None):
+    def run_on_clock(self, clock, cycles, report, *, probes=None, transport=None, bootstrap=True):
         probes = probes or HostProbes(command_for=self.fixture_command)
-        with patch("pulse_monitor.cli.datetime", clock), patch("pulse_monitor.cli.monotonic", clock.monotonic):
-            self.assertEqual(foreground(self.config_path, bootstrap=True, stop=clock, report=report,
+        with patch("pulse_monitor.cli.datetime", clock), patch("pulse_monitor.cli.monotonic", clock.monotonic), \
+                patch("pulse_monitor.openclaw.datetime", clock):
+            self.assertEqual(foreground(self.config_path, bootstrap=bootstrap, stop=clock, report=report,
                                         cycle_limit=cycles, probes=probes, transport=transport), 0)
 
     def prepare_local_sender(self):
@@ -233,6 +234,186 @@ class ForegroundMonitor(unittest.TestCase):
         with closing(sqlite3.connect(self.state / "pulse.sqlite")) as db:
             receipt = json.loads(db.execute("SELECT receipt FROM transport_attempts").fetchone()[0])
         self.assertEqual((receipt["outcome"], receipt["reason_code"]), ("FAILED", "DESTINATION_MISMATCH"))
+
+    def local_trial(self, mode):
+        directory = self.policy_path.parent.parent / "gateway-trial"
+        directory.mkdir()
+        (directory / "mode").write_text(mode)
+        return directory, (*LOCAL_COMMAND, "--trial", str(directory))
+
+    def inspect_local(self, operation, *args):
+        cmd = [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "scripts/pulse"), "inspect",
+               operation, "--config", str(self.config_path), *args]
+        return json.loads(subprocess.check_output(cmd))
+
+    def test_openclaw_native_failure_results_and_output_limits(self):
+        directory, command = self.local_trial("accept")
+        request = example("transport-request")
+        cases = {"lost-reply": "GATEWAY_EXIT", "missing-id": "GATEWAY_RESULT_INVALID",
+                 "truncated": "GATEWAY_RESULT_INVALID", "multiple": "GATEWAY_RESULT_INVALID",
+                 "stderr-only": "GATEWAY_RESULT_INVALID", "rate-limit": "GATEWAY_RESULT_INVALID",
+                 "server-error": "GATEWAY_RESULT_INVALID", "partial": "GATEWAY_RESULT_INVALID",
+                 "oversize-stdout": "GATEWAY_OUTPUT_LIMIT", "oversize-stderr": "GATEWAY_OUTPUT_LIMIT",
+                 "warn-and-accept": "PROVIDER_ACCEPTED"}
+        for mode, reason in cases.items():
+            with self.subTest(mode=mode):
+                (directory / "mode").write_text(mode)
+                receipt = _gateway_send(command, request, "test-channel", "Offline-Recipient")
+                self.assertEqual(receipt["reason_code"], reason)
+                self.assertEqual(receipt["outcome"], "ACCEPTED" if mode == "warn-and-accept" else "UNKNOWN")
+                self.assertNotIn("safe_retry_proof", receipt)
+
+    def test_openclaw_timeout_keeps_polling_and_restart_freezes_unknown(self):
+        self.prepare_local_sender()
+        directory, command = self.local_trial("hang-after-send")
+        in_flight_polls = []
+        elapsed_sends = []
+
+        def timed_invoke(argv):
+            start = monotonic()
+            result = _invoke(argv)
+            elapsed_sends.append(monotonic() - start)
+            return result
+
+        def report(cycle):
+            self.assertEqual(cycle["off_host_monitoring"], "DISABLED")
+            self.assertNotIn("deadman.ack", [p["check_id"] for p in cycle["probes"]])
+            self.sample()
+            if (directory / "effects.jsonl").exists():
+                with closing(sqlite3.connect(self.state / "pulse.sqlite")) as db:
+                    if db.execute("SELECT state FROM notices WHERE kind='OPEN'").fetchone() == ("IN_FLIGHT",):
+                        in_flight_polls.append(cycle["sequence"])
+
+        with patch("pulse_monitor.openclaw.LOCAL_COMMAND", command), \
+                patch("pulse_monitor.openclaw._invoke", side_effect=timed_invoke), \
+                patch("socket.socket", side_effect=AssertionError("unexpected Monitor network access")):
+            self.assertEqual(foreground(self.config_path, bootstrap=True, stop=Event(), report=report, cycle_limit=5,
+                                        probes=HostProbes(command_for=self.fixture_command),
+                                        transport=LocalOpenClawTransport()), 0)
+            self.assertEqual(len(elapsed_sends), 1)
+            self.assertGreaterEqual(elapsed_sends[0], 9.9)
+            self.assertLess(elapsed_sends[0], 12)
+            self.assertGreaterEqual(len(in_flight_polls), 2)
+            effect = json.loads((directory / "effects.jsonl").read_text())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(effect["pid"], 0)
+            self.verify_openclaw_restart(directory, effect, "GATEWAY_TIMEOUT")
+
+    def verify_openclaw_restart(self, directory, effect, reason):
+        # A fresh gateway cache cannot deduplicate the old handoff. Restart Monitor
+        # beyond the five-minute cache interval, within the opening notice's TTL.
+        (directory / "gateway-cache.json").unlink()
+        (directory / "mode").write_text("accept")
+        clock = PollClock()
+        clock.elapsed = 360
+        semantic = example("spine-health-legacy")
+        semantic["snapshot_ts_utc"] = self.stamp(clock.now(timezone.utc))
+        self.write(self.source, semantic)
+        episode_ref, = self.inspect_local("incidents")["record_refs"]
+        reports = []
+        self.run_on_clock(clock, 3, reports.append, transport=LocalOpenClawTransport(), bootstrap=False)
+        self.assertTrue(all(r["local_test_attempts"] == 0 for r in reports))
+        self.assertEqual(self.inspect_local("incidents")["record_refs"], [episode_ref])
+        incident = self.inspect_local("incidents", "--show", episode_ref)["record"]
+        self.assertEqual(incident["uncertain_routes"], ["operator-primary"])
+        notice_ref = "outbox:" + effect["key"].split(":")[1]
+        notice = self.inspect_local("outbox", "--show", notice_ref)["record"]
+        self.assertEqual((notice["state"], notice["attempt_count"]), ("UNKNOWN", 1))
+        self.assertEqual(notice["attempts"][0]["reason_code"], reason)
+        self.assertEqual(self.inspect_local("health")["off_host_monitoring"], "DISABLED")
+        with closing(sqlite3.connect(self.state / "pulse.sqlite")) as db:
+            self.assertEqual(db.execute("SELECT DISTINCT kind FROM notices").fetchall(), [("OPEN",)])
+            self.assertEqual(db.execute("SELECT count(DISTINCT boot_id) FROM evaluations").fetchone()[0], 2)
+        self.assertEqual(json.loads((directory / "effects.jsonl").read_text()), effect)
+        self.assertFalse((directory / "gateway-cache.json").exists())
+
+    def test_openclaw_restart_after_effect_before_receipt_commit(self):
+        self.prepare_local_sender()
+        directory, command = self.local_trial("lost-reply")
+        harness = """
+import os
+from pulse_monitor.engine import Engine
+from pulse_monitor import openclaw
+def crash(self, claim, outcome, **kwargs):
+    assert outcome == "UNKNOWN" and kwargs["receipt"]["reason_code"] == "GATEWAY_EXIT"
+    os._exit(73)
+Engine.complete = crash
+openclaw.LOCAL_COMMAND = """ + repr(command) + "\n"
+        root = Path(__file__).resolve().parents[1]
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(root / "src"), str(root / "tests")]))
+        run = subprocess.run([sys.executable, "-B", "-c", harness + START_FOREGROUND, "run", "--openclaw-local-test",
+                              "--bootstrap", "--cycles", "4", "--config", str(self.config_path)],
+                             env=env, capture_output=True, timeout=12)
+        self.assertEqual(run.returncode, 73, run.stderr)
+        with closing(sqlite3.connect(self.state / "pulse.sqlite")) as db:
+            self.assertEqual(db.execute("SELECT state FROM notices").fetchall(), [("IN_FLIGHT",)])
+        effect = json.loads((directory / "effects.jsonl").read_text())
+        with patch("pulse_monitor.openclaw.LOCAL_COMMAND", command):
+            self.verify_openclaw_restart(directory, effect, "INTERRUPTED_ATTEMPT")
+
+    def exercise_openclaw_safe_retry(self, restore_sender):
+        self.prepare_local_sender()
+        directory, command = self.local_trial("accept")
+        launcher = directory / "launcher"
+        command = (str(launcher), *command[1:])
+        self.config["poll_interval_ms"] = 15000
+        self.write(self.config_path, self.config)
+        clock = PollClock()
+        def publish(cycle):
+            # Keep the original outage observable through the backoffs.
+            semantic = example("spine-health-legacy")
+            semantic["snapshot_ts_utc"] = self.stamp(clock.now(timezone.utc) + timedelta(seconds=15))
+            self.write(self.source, semantic)
+            if restore_sender and not launcher.exists():
+                with closing(sqlite3.connect(self.state / "pulse.sqlite")) as db:
+                    failures = db.execute("SELECT count(*) FROM attempts WHERE outcome='SAFE_RETRY'").fetchone()[0]
+                if failures == 2:
+                    launcher.symlink_to(sys.executable)
+        reports = []
+        with patch("pulse_monitor.openclaw.LOCAL_COMMAND", command):
+            self.run_on_clock(clock, 2, publish, transport=LocalOpenClawTransport())
+            with closing(sqlite3.connect(self.state / "pulse.sqlite")) as db:
+                self.assertEqual(db.execute("SELECT attempts,state FROM notices").fetchall(), [(1, "RETRY_WAIT")])
+            clock.elapsed += 15
+            def report(cycle):
+                reports.append(cycle)
+                publish(cycle)
+            self.run_on_clock(clock, 8, report, transport=LocalOpenClawTransport(), bootstrap=False)
+        with closing(sqlite3.connect(self.state / "pulse.sqlite")) as db:
+            rows = db.execute("""SELECT t.request,t.attempt,t.receipt FROM transport_attempts t
+                                 JOIN attempts a USING(attempt_id) ORDER BY a.ordinal""").fetchall()
+            state, = db.execute("SELECT state FROM notices WHERE kind='OPEN'").fetchone()
+        self.assertEqual(len(rows), 3)
+        requests = []
+        for ordinal, (request, attempt, receipt) in enumerate(rows, 1):
+            att, rec = json.loads(attempt), json.loads(receipt)
+            req = json.loads(request)
+            self.assertEqual(att["request_digest"], "sha256:" + sha256(request.encode()).hexdigest())
+            self.assertEqual((att["ordinal"], att["id"]), (ordinal, req["attempt_ref"]))
+            if ordinal < 3 or not restore_sender:
+                self.assertEqual((rec["outcome"], rec["safe_retry_proof"]), ("SAFE_RETRY", "NOT_INVOKED"))
+            requests.append(req)
+        self.assertEqual(len({r["attempt_ref"] for r in requests}), 3)
+        starts = [datetime.fromisoformat(r["created_at"].replace("Z", "+00:00")) for r in requests]
+        self.assertGreaterEqual((starts[1] - starts[0]).total_seconds(), 10)
+        self.assertGreaterEqual((starts[2] - starts[1]).total_seconds(), 30)
+        for key in ("message", "payload_digest", "notification_key"):
+            self.assertEqual(len({r[key] for r in requests}), 1)
+        self.assertEqual(state, "ACCEPTED" if restore_sender else "FAILED")
+        self.assertEqual(sum(r["local_test_attempts"] for r in reports), 2)
+        effects = directory / "effects.jsonl"
+        if restore_sender:
+            effect = json.loads(effects.read_text())
+            self.assertEqual(effect["key"], requests[0]["notification_key"])
+            self.assertEqual("sha256:" + effect["message_hash"], requests[0]["payload_digest"])
+        else:
+            self.assertFalse(effects.exists())
+
+    def test_openclaw_proven_safe_retries_then_one_effect_across_restart(self):
+        self.exercise_openclaw_safe_retry(True)
+
+    def test_openclaw_proven_safe_retries_exhaust_cap_across_restart(self):
+        self.exercise_openclaw_safe_retry(False)
 
     def test_silent_required_route_blocks_recovery_until_new_full_window(self):
         self.add_service_routes()

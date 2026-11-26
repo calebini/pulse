@@ -59,11 +59,15 @@ The default cadence is five seconds. A probe has up to two seconds within the fo
 
 ### Exercise the OpenClaw sender offline
 
-Run the slice 1 tests from the project root. They prepare private test destinations and exercise the foreground dispatcher with the checkout's local gateway executable. The executable accepts the OpenClaw `gateway call send` argument shape and returns a synthetic message ID. It uses only local computation.
+Run the local qualification tests from the project root. They prepare private test destinations and exercise the foreground dispatcher with the checkout's local gateway executable. The executable accepts the OpenClaw `gateway call send` argument shape and returns a synthetic message ID. It uses only local computation.
 
 ```sh
 PYTHONPATH=src python3 -B -m unittest discover -s tests -k openclaw -v
 ```
+
+The suite records simulated handoffs in a private file separate from Monitor's store. It exercises lost replies, a hard exit between dispatch and receipt commit, a real 10-second subprocess timeout, capped safe retries and malformed or oversized responses. The restart trials clear the simulated gateway cache and advance Monitor's clock six minutes. All messages and receipts in these trials are synthetic.
+
+Use `inspect outbox --show` to read a rehearsal attempt's outcome and reason. A timeout gives `UNKNOWN / GATEWAY_TIMEOUT`. An attempt interrupted before receipt commit gives `UNKNOWN / INTERRUPTED_ATTEMPT` after restart. Both keep the original handoff uncertain and freeze automatic replay. A launcher failure gives `SAFE_RETRY / NOT_INVOKED` and consumes one of the three attempts. The incident view lists routes with uncertain delivery.
 
 For a manual foreground rehearsal, use an isolated test configuration with `heartbeat.enabled=false`. In its MC15 policy, use `profile_id=openclaw-local-test-v1`, `credential_ref=local-test`, a test channel and a current approval on each enabled primary. Place the synthetic destination text in a private 0600 file named for its `destination_ref` under `test-destinations/` beside the policy. Set `destination_digest` to `sha256:` followed by the lowercase SHA-256 of those exact UTF-8 bytes. Use a single printable line without a trailing newline.
 

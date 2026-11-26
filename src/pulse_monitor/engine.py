@@ -1,11 +1,13 @@
 """Synthetic standalone Monitor state machine. Caller holds the singleton lock."""
 
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import math
 from pathlib import Path
 import sqlite3
+from time import monotonic
 import uuid
 
 from . import conditions
@@ -75,6 +77,8 @@ class Engine:
         if primary_profile not in (FAKE_PROFILE, LOCAL_OPENCLAW_PROFILE):
             raise ValueError("UNSUPPORTED_PRIMARY")
         location = path if initialize else Path(path).absolute().as_uri() + "?mode=rw"
+        self.sender = None
+        self.pending_send = None
         self.db = sqlite3.connect(location, uri=not initialize, timeout=1, isolation_level=None)
         try:
             self.db.row_factory = sqlite3.Row
@@ -116,6 +120,8 @@ class Engine:
         return self
 
     def __exit__(self, *exc):
+        if self.sender is not None:
+            self.sender.shutdown(wait=True)
         self.db.close()
 
     @contextmanager
@@ -453,11 +459,35 @@ class Engine:
             self.delivery.complete(claim, outcome, policy, timestamp(now), *self._clock(),
                                    min(3, max_attempts), provider_ref, receipt)
 
-    def dispatch(self, *, policy, now, transport, max_attempts=3, stopping=None, authorize=None, policy_path=None):
+    def finish_send(self, *, policy, now, max_attempts, timeout=None):
+        """Only the foreground writer settles the claim, using the currently admitted policy."""
+        if self.pending_send is None:
+            return True
+        claim, future = self.pending_send
+        done, _ = wait((future,), timeout=timeout)
+        if not done:
+            return False
+        receipt = future.result()
+        # The gateway may return after the poll timestamp used to start this wait.
+        if timestamp(receipt["received_at"]) > timestamp(now):
+            now = receipt["received_at"]
+        self.complete(claim, receipt["outcome"], provider_ref=receipt.get("provider_ref"), receipt=receipt,
+                      policy=policy, now=now, max_attempts=max_attempts)
+        self.pending_send = None
+        return True
+
+    def dispatch(self, *, policy, now, transport, max_attempts=3, stopping=None, authorize=None, policy_path=None,
+                 wait_seconds=None):
         if type(transport) not in (FakePrimaryTransport, LocalOpenClawTransport) or transport.profile != self.delivery.profile:
             raise ValueError("UNSUPPORTED_PRIMARY")
+        deadline = None if wait_seconds is None else monotonic() + wait_seconds
         count = 0
         while stopping is None or not stopping():
+            timeout = None if deadline is None else max(0, deadline - monotonic())
+            if not self.finish_send(policy=policy, now=now, max_attempts=max_attempts, timeout=timeout):
+                break
+            if count and deadline is not None and monotonic() >= deadline:
+                break
             if authorize:
                 now = authorize()
                 if now is None or (stopping and stopping()):
@@ -465,14 +495,14 @@ class Engine:
             claim = self.claim(policy=policy, now=now, max_attempts=max_attempts)
             if claim is None:
                 break
-            receipt = None
             if isinstance(transport, LocalOpenClawTransport):
                 primary = next(r["primary"] for r in policy["routes"] if r["route_id"] == claim.route_id)
-                receipt = transport.send(claim.request, primary, policy_path)
-                outcome, reference = receipt["outcome"], receipt.get("provider_ref")
+                if self.sender is None:
+                    self.sender = ThreadPoolExecutor(max_workers=1, thread_name_prefix="primary-send")
+                future = self.sender.submit(transport.send, claim.request, primary, policy_path)
+                self.pending_send = (claim, future)
             else:
                 outcome, reference = transport.send(claim)
-            self.complete(claim, outcome, provider_ref=reference, receipt=receipt,
-                          policy=policy, now=now, max_attempts=max_attempts)
+                self.complete(claim, outcome, provider_ref=reference, policy=policy, now=now, max_attempts=max_attempts)
             count += 1
         return count
