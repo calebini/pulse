@@ -1,0 +1,20 @@
+# Slice 3 read-only inspection of cortext1
+
+**Decision on 26 November 2026: hold the live trial.** Host identity, installed build layout and gateway listeners were verified. The Monitor account and operator binding remain unverified. The installed response builder can return fields outside the pinned Pulse profile.
+
+| Gate | Observations |
+|---|---|
+| SSH identity | At 21:39:51 UTC the host reported `cortext1`, Linux, login `agent` (UID 1000). The LAN route was unreachable. The configured remote alias had the same pinned host key and passed strict SSH host verification. |
+| CLI and gateway build | The executable at `/usr/local/bin/openclaw` forwards arguments to the release entry script under `/opt/agent/openclaw`. Its launcher SHA-256 was `e11969fbe72394db47bdaf5dd53986bd85b9f39646f254b5d5caa1c274133875`. That release alias and the active gateway worker's working directory resolved to `/opt/agent/openclaw-2026.6.6+listenonly`. Package version was `2026.6.6`. The system unit ran as `agent` and had started on 21 November at 08:25:38 UTC. |
+| Build comparison | The package manifest, entry scripts and inspected compiled CLI and send modules matched their copies in the host's source checkout at HEAD `8c802aa683510c7f7503597b54c3021733245e59` (tag `v2026.6.6`). The CLI and send-module change times preceded the service start. This is a selected-file comparison to a local reference. Independent release attestation remains unverified. |
+| Endpoint | The gateway worker in the service cgroup owned the listeners on `127.0.0.1:18789` and `[::1]:18789`, in the SSH session's network namespace. The login account's default config selected local mode, loopback and port 18789, with token auth and no remote URL. The inspected SSH environment had no gateway URL, port or config path override. The effective Monitor service identity and environment remain unverified. |
+| Credentials and destination | A Monitor unit was absent from the system manager and the login account's user manager. A backlog Pulse source snapshot lacked the slice 3 checker. No deployed candidate MC14, referenced MC15, protected destination mapping or Monitor-specific grant was identified in the deployment locations inspected. The binding checker therefore did not run. Target heartbeat state, exact recipient, approval interval, credential access and least privilege remain unverified. The local inspection checkout was `70eb540`. |
+| Native request and response | The installed CLI takes JSON parameters, parses the RPC timeout and prints the result directly in JSON mode. The handler validates send parameters, applies the supplied idempotency key, and returns the last provider result's message ID. Failed and partially failed sends take the error path. Alongside `runId`, `messageId` and `channel`, the result builder can emit `chatId`, `channelId`, `toJid`, `conversationId` or `pollId`. Pulse's pinned parser would classify such a result as `UNKNOWN`. The intended channel and its provider-specific result shape, splitting and retries remain unverified. |
+
+Installed evidence locations under the release's `dist/` directory:
+
+- `gateway-cli-wGkWoklI.js` lines 53 and 276–282 and `call-D9u4_zD9.js` lines 7–23 cover flags, timeout and JSON output. CLI module SHA-256 was `1c67bfa25c902343a77eb8f968668aca51ef1313c8497c44e782bc754d482d67`.
+- `send-D-T1MdwZ.js` lines 250–261, 469–496 and 602–641 cover response projection, request handling and the batch result. SHA-256 was `9d89217cc224653f6e2fd5296b58de4e597d84ee64c28068fae9ad75eb251289`.
+- `connection-details-ClaW_IO-.js` lines 14–25 cover URL selection. CLI scope selection is visible in `call-Bawx9h2G.js` lines 659–676. The provisioned principal and grant require separate evidence.
+
+Resume with the intended Monitor service identity, candidate MC14 path, operator route ID and existing provisioning references for that route's credential and destination mapping. Check the chosen channel against the native result fields before deciding whether the profile needs revision. All remote operations in this inspection were read-only. No OpenClaw invocation, Monitor start, message or heartbeat was issued.
