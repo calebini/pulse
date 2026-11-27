@@ -18,3 +18,15 @@ The files are private staging inputs. Provision the destination under the eventu
 - **Required adapter work.** Implement the live binding and review an explicit WhatsApp response mapping. Validate any returned `toJid` against the approved group in memory, verify the channel and preserve a meaningful, case-sensitive provider message ID. Keep the raw JID out of receipts and inspection. Mismatches, placeholder IDs and ambiguous post-dispatch failures stay `UNKNOWN` with automatic replay frozen. Provider acceptance and observation of both messages in the group are separate trial evidence.
 
 No live policy was activated, no credential was provisioned and no WhatsApp message was sent.
+
+## Running sender check on 27 November 2026 (Paris)
+
+With Pulse at `d850a5e`, strict SSH host verification reached `cortext1` as `agent`. At 23:30 UTC on 26 November the active gateway worker was PID 3059700 under system unit `openclaw-gateway.service`, running from `/opt/agent/openclaw-2026.6.6+listenonly`.
+
+| Check | Evidence |
+|---|---|
+| Executed plugin | Existing outbound log records for 25 and 26 November give the source location `@openclaw/whatsapp/dist/send-kdW7I0kI.js` at lines 644 and 670 in the per-plugin npm installation. The active worker's journal independently records discovery of that installation and execution of its WhatsApp dependency. The package manifest reports **2026.6.6**. The entry module SHA-256 is `555115cc78f68e1d704810235d217e225e0aeb7353fc2905c983167395578a51` and the sender module SHA-256 is `b9969c57c6cdfe1e2be27142cb387e45daa2c91910c2c2ea08c53ab1aa8e160a`. Both files predate this worker's start. The older `2026.5.12` entry remains catalog evidence only. |
+| Account selection | A loopback `channels.status` read restricted to WhatsApp with `probe=false` returned `channelDefaultAccountId.whatsapp=default`. Both `default` and `main` reported enabled, configured, linked, running and connected. The gateway handler passes the optional request account into the delivery batch (`send-D-T1MdwZ.js`, lines 496 and 606). The WhatsApp text adapter forwards the account option and the executed sender resolves an omitted account through `resolveDefaultWhatsAppAccountId`, then selects that account's active listener (`send-kdW7I0kI.js`, lines 552–562). Under the observed configuration the four-field Pulse request therefore selects **default**. |
+| Staged destination | The protected destination matched the staged digest and the explicit group entry under `default`, which has `listenOnly=false`. The Pulse route remained disabled with approval unset. System and login-user managers both reported `pulse-monitor.service` absent. The check issued no send, provider probe or heartbeat. |
+
+This qualifies the runtime build and account evidence for the inspected gateway. Provisioning the Monitor principal, checking its loopback grant and approving a trial window remain open. The new receipt mapping at `d850a5e` has offline coverage.
