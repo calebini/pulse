@@ -11,8 +11,8 @@ from time import monotonic
 import uuid
 
 from . import conditions
-from .config import FAKE_PROFILE, LOCAL_OPENCLAW_PROFILE
-from .openclaw import LocalOpenClawTransport
+from .config import FAKE_PROFILE, LIVE_OPENCLAW_PROFILE, OPENCLAW_PROFILES
+from .openclaw import LiveOpenClawTransport, LocalOpenClawTransport
 from .delivery import DELIVERY_SCHEMA, TRANSPORT_SCHEMA, Claim, Delivery, FakePrimaryTransport, digest, encode, revision, timestamp
 
 
@@ -74,7 +74,7 @@ def _public(episode):
 
 class Engine:
     def __init__(self, path, *, initialize=True, primary_profile=FAKE_PROFILE):
-        if primary_profile not in (FAKE_PROFILE, LOCAL_OPENCLAW_PROFILE):
+        if primary_profile not in (FAKE_PROFILE, *OPENCLAW_PROFILES):
             raise ValueError("UNSUPPORTED_PRIMARY")
         location = path if initialize else Path(path).absolute().as_uri() + "?mode=rw"
         self.sender = None
@@ -88,10 +88,17 @@ class Engine:
             version = self.db.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1):
                 raise ValueError("UNSUPPORTED_STATE_VERSION")
+            if version == 1:
+                trial_store = self.db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_slots'").fetchone()
+                if bool(trial_store) != (primary_profile == LIVE_OPENCLAW_PROFILE):
+                    raise ValueError("TRIAL_STORE_PROFILE_MISMATCH")
             if version == 0:
                 if not initialize or self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table'").fetchone():
                     raise ValueError("UNRECOGNIZED_STATE")
-                self.db.executescript("BEGIN IMMEDIATE;" + SCHEMA + DELIVERY_SCHEMA
+                trial_schema = ("CREATE TABLE trial_slots (kind TEXT PRIMARY KEY, episode_id TEXT NOT NULL);"
+                                if primary_profile == LIVE_OPENCLAW_PROFILE else "")
+                self.db.executescript("BEGIN IMMEDIATE;" + SCHEMA + DELIVERY_SCHEMA + trial_schema
                                       + "PRAGMA user_version=1; COMMIT;")
             self.db.executescript(TRANSPORT_SCHEMA)
             self.delivery = Delivery(self.db, primary_profile)
@@ -478,7 +485,7 @@ class Engine:
 
     def dispatch(self, *, policy, now, transport, max_attempts=3, stopping=None, authorize=None, policy_path=None,
                  wait_seconds=None):
-        if type(transport) not in (FakePrimaryTransport, LocalOpenClawTransport) or transport.profile != self.delivery.profile:
+        if type(transport) not in (FakePrimaryTransport, LocalOpenClawTransport, LiveOpenClawTransport) or transport.profile != self.delivery.profile:
             raise ValueError("UNSUPPORTED_PRIMARY")
         deadline = None if wait_seconds is None else monotonic() + wait_seconds
         count = 0
@@ -495,7 +502,7 @@ class Engine:
             claim = self.claim(policy=policy, now=now, max_attempts=max_attempts)
             if claim is None:
                 break
-            if isinstance(transport, LocalOpenClawTransport):
+            if isinstance(transport, (LocalOpenClawTransport, LiveOpenClawTransport)):
                 primary = next(r["primary"] for r in policy["routes"] if r["route_id"] == claim.route_id)
                 if self.sender is None:
                     self.sender = ThreadPoolExecutor(max_workers=1, thread_name_prefix="primary-send")

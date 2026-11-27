@@ -87,6 +87,15 @@ class EvaluationTests(unittest.TestCase):
         del self.obs["spine.semantic"]
         self.assertEqual("DEGRADED", self.cycle().snapshot["operational"])
 
+    def test_production_spine_unit_provides_worker_liveness(self):
+        from pulse_monitor.probes import command
+        binding = next(b for b in self.config["source_bindings"] if b["check_id"] == "spine.process")
+        binding["unit_name"] = "prod-spine-worker.service"
+        self.assertEqual(command(binding)[-2:], ["--", "prod-spine-worker.service"])
+        self.assertEqual(self.cycle().snapshot["liveness"], "ALIVE")
+        binding["unit_name"] = "openclaw-gateway.service"
+        self.assertEqual(self.cycle().snapshot["liveness"], "UNKNOWN")
+
     def test_untrusted_clock_never_witnesses_up_or_recovery(self):
         del self.obs["host.clock"]
         cycle = self.cycle()

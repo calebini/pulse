@@ -1,7 +1,9 @@
-"""MC18 to deterministic gateway send, using the checkout's local qualification executable."""
+"""MC18 to deterministic gateway send for the offline fixture or the cortext1 operator trial."""
 from datetime import datetime, timezone
+import hashlib
 import os
 from pathlib import Path
+import pwd
 import re
 from selectors import DefaultSelector, EVENT_READ
 import signal
@@ -9,8 +11,9 @@ import subprocess
 import sys
 from time import monotonic
 
-from .delivery import digest, encode
-from .config import ConfigError, LOCAL_OPENCLAW_PROFILE, _bounded_read, _decode, validate_contract
+from .delivery import digest, encode, timestamp
+from .config import (ConfigError, LIVE_OPENCLAW_PROFILE, LOCAL_OPENCLAW_PROFILE, _bounded_read, _decode,
+                     check_trial_route, load_policy, read_json_file, validate_contract)
 
 
 LOCAL_COMMAND = (sys.executable, "-I", "-B",
@@ -27,11 +30,11 @@ def _meaningful_ref(value, request):
         token.startswith(("fake:", "local:", "att-", "rcpt:att-")))
 
 
-def _invoke(command):
+def _invoke(command, *, env=None):
     deadline = monotonic() + 10
     try:
         proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                env={"LC_ALL": "C"}, start_new_session=True)
+                                env=env if env is not None else {"LC_ALL": "C"}, start_new_session=True)
     except OSError:
         return "NOT_INVOKED", None
     finished = False
@@ -82,11 +85,11 @@ def _receipt(request, outcome, reason, **details):
     return receipt
 
 
-def _gateway_send(command, request, channel, destination):
+def _gateway_send(command, request, channel, destination, *, env=None):
     params = {"channel": channel, "to": destination, "message": request["message"],
               "idempotencyKey": request["notification_key"]}
-    reason, result = _invoke([*command, "gateway", "call", "send", "--timeout", "8000",
-                              "--params", encode(params), "--json"])
+    argv = [*command, "gateway", "call", "send", "--timeout", "8000", "--params", encode(params), "--json"]
+    reason, result = _invoke(argv) if env is None else _invoke(argv, env=env)
     if reason == "NOT_INVOKED":
         return _receipt(request, "SAFE_RETRY", reason, safe_retry_proof="NOT_INVOKED")
     if reason != "GATEWAY_RESULT":
@@ -110,6 +113,7 @@ def _gateway_send(command, request, channel, destination):
 
 class LocalOpenClawTransport:
     profile = LOCAL_OPENCLAW_PROFILE
+    label = "OPENCLAW_LOCAL_TEST"
 
     def send(self, request, primary, policy_path):
         """Resolve the private test binding after claim. Only the local shim is callable."""
@@ -123,3 +127,58 @@ class LocalOpenClawTransport:
         if not destination or not destination.isprintable() or digest(destination) != primary["destination_digest"]:
             return _receipt(request, "FAILED", "DESTINATION_MISMATCH")
         return _gateway_send(LOCAL_COMMAND, request, primary["channel"], destination)
+
+
+AGENT_HOME = Path("/home/agent")
+LIVE_COMMAND = ("/usr/local/bin/openclaw",)
+LIVE_RELEASE = Path("/opt/agent/openclaw-2026.6.6+listenonly")
+
+
+def _trial_environment(destination):
+    account = pwd.getpwuid(os.geteuid())
+    if (os.uname().nodename.split(".")[0] != "cortext1" or account.pw_name != "agent"
+            or Path(account.pw_dir) != AGENT_HOME):
+        raise ConfigError("TRIAL_IDENTITY_MISMATCH")
+    launcher = _bounded_read(LIVE_COMMAND[0], 4096, private=False)
+    if (hashlib.sha256(launcher).hexdigest() != "e11969fbe72394db47bdaf5dd53986bd85b9f39646f254b5d5caa1c274133875"
+            or Path("/opt/agent/openclaw").resolve(strict=True) != LIVE_RELEASE):
+        raise ConfigError("TRIAL_LAUNCHER_MISMATCH")
+    path = AGENT_HOME / ".openclaw/openclaw.json"
+    config = read_json_file(path, max_bytes=1024 * 1024, private=True)
+    gateway = config["gateway"]
+    whatsapp = config["channels"]["whatsapp"]
+    account = whatsapp["accounts"]["default"]
+    if (gateway.get("mode") != "local" or gateway.get("bind") != "loopback" or gateway.get("port") != 18789
+            or gateway.get("remote", {}).get("url") or gateway["auth"].get("mode") != "token"
+            or not isinstance(gateway["auth"].get("token"), str) or not gateway["auth"]["token"]
+            or whatsapp.get("defaultAccount", "default") != "default" or whatsapp.get("enabled") is False
+            or account.get("enabled") is not True or account.get("groups", {}).get(destination, {}).get("listenOnly") is not False):
+        raise ConfigError("TRIAL_GATEWAY_BINDING_MISMATCH")
+    return {"LC_ALL": "C", "PATH": "/usr/bin:/bin", "HOME": str(AGENT_HOME), "OPENCLAW_CONFIG_PATH": str(path)}
+
+
+class LiveOpenClawTransport:
+    profile = LIVE_OPENCLAW_PROFILE
+    label = "OPENCLAW_TRIAL"
+
+    def send(self, request, primary, policy_path):
+        try:
+            raw = _bounded_read(AGENT_HOME / ".pulse-qualification/whatsapp-operator/caleb-loop", 1024, private=True)
+            destination = raw.decode("ascii")
+            if not re.fullmatch(r"[0-9]+(?:-[0-9]+)?@g\.us", destination) or digest(destination) != primary["destination_digest"]:
+                raise ConfigError("DESTINATION_MISMATCH")
+            env = _trial_environment(destination)
+            policy = load_policy(policy_path)
+            route = next((r for r in policy["routes"] if r["route_id"] == request["route_id"]), None)
+            if not route or not route["enabled"] or policy.digest != request["policy_digest"] or route["primary"] != primary:
+                raise ConfigError("TRIAL_POLICY_CHANGED")
+            check_trial_route(route)
+            now = datetime.now(timezone.utc).timestamp()
+            approval = route["approval"]
+            if not timestamp(approval["approved_at"]) <= now < timestamp(approval["expires_at"]):
+                raise ConfigError("TRIAL_APPROVAL_EXPIRED")
+        except ConfigError as exc:
+            return _receipt(request, "FAILED", str(exc))
+        except (KeyError, TypeError, AttributeError, UnicodeError, OSError, RuntimeError):
+            return _receipt(request, "FAILED", "TRIAL_BINDING_UNAVAILABLE")
+        return _gateway_send(LIVE_COMMAND, request, "whatsapp", destination, env=env)

@@ -1,4 +1,4 @@
-"""Run standalone Monitor with heartbeats disabled and local test transports."""
+"""Run standalone Monitor with heartbeats disabled and an explicitly selected primary transport."""
 import argparse
 from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
@@ -13,11 +13,11 @@ from time import monotonic
 import uuid
 
 from . import artifacts, inspection
-from .config import (ConfigError, LOCAL_OPENCLAW_PROFILE, admit_primary_profile, load_config,
+from .config import (ConfigError, LIVE_OPENCLAW_PROFILE, LOCAL_OPENCLAW_PROFILE, admit_primary_profile, load_config,
                      load_fake_policy, load_policy, read_json_file, validate_contract)
 from .config_reload import ConfigReload
 from .delivery import FakePrimaryTransport
-from .openclaw import LocalOpenClawTransport
+from .openclaw import LiveOpenClawTransport, LocalOpenClawTransport
 from .engine import Engine
 from .evaluation import evaluate_cycle, ObservationClock
 from .probes import HostProbes
@@ -123,7 +123,8 @@ def foreground(config_path, *, bootstrap, stop, report, cycle_limit=None, probes
     transport = FakePrimaryTransport() if transport is None else transport
     boot = str(uuid.uuid4())
     clock = ObservationClock(allow_initial_sync=False)
-    rehearsal = isinstance(transport, LocalOpenClawTransport)
+    gateway_sender = isinstance(transport, (LocalOpenClawTransport, LiveOpenClawTransport))
+    live = isinstance(transport, LiveOpenClawTransport)
     reloader = ConfigReload(config_path, transport.profile)
     with ExitStack() as stack:
         stack.enter_context(closing(reloader))
@@ -181,8 +182,8 @@ def foreground(config_path, *, bootstrap, stop, report, cycle_limit=None, probes
                 dispatch_count = engine.dispatch(policy=policy, now=moment, transport=transport,
                                                  max_attempts=config["max_attempts"], stopping=stop.is_set,
                                                  authorize=authorize, policy_path=config["route_policy_path"],
-                                                 wait_seconds=max(0, cycle_deadline - monotonic()) if rehearsal else None)
-            elif rehearsal:
+                                                 wait_seconds=max(0, cycle_deadline - monotonic()) if gateway_sender else None)
+            elif gateway_sender:
                 engine.finish_send(policy=policy, now=moment, max_attempts=config["max_attempts"], timeout=0)
             maintenance = retention.run(config, ev.snapshot, publication, policy.digest)
             report({"sequence": ev.snapshot["evaluation_sequence"], "basis": "OBSERVED",
@@ -190,13 +191,13 @@ def foreground(config_path, *, bootstrap, stop, report, cycle_limit=None, probes
                     "liveness": ev.snapshot["liveness"], "readiness": ev.snapshot["readiness"],
                     "service_delivery": ev.snapshot["service_delivery"], "missed_cycles": missed,
                     "config_digest": config.digest, "config_reload": config_reload,
-                    "off_host_monitoring": "DISABLED", "primary_transport": "OPENCLAW_LOCAL_TEST" if rehearsal else "FAKE",
+                    "off_host_monitoring": "DISABLED", "primary_transport": transport.label,
                     "publication": publication, "policy": policy_status, "retention": maintenance,
-                    **({"local_test_attempts": dispatch_count} if rehearsal else
+                    **({"trial_attempts" if live else "local_test_attempts": dispatch_count} if gateway_sender else
                        {"fake_attempts": [claim.kind for claim in transport.calls]}),
                     "probes": [{k: p[k] for k in ("check_id", "outcome", "reason_code", "quality", "duration_ms")}
                                for p in ev.results]})
-            if not rehearsal:
+            if not gateway_sender:
                 transport.calls.clear()
             cycles += 1
             scheduled += interval
@@ -292,17 +293,21 @@ def main(argv=None):
     run.add_argument("--config", required=True, type=Path)
     run.add_argument("--input", required=True, type=Path)
     run.add_argument("--bootstrap", action="store_true", help="initialize a brand new private replay store")
-    poll = commands.add_parser("run", help="poll the host in the foreground with the local fake primary")
+    poll = commands.add_parser("run", help="poll the host in the foreground (default primary is fake)")
     poll.add_argument("--config", required=True, type=Path)
     poll.add_argument("--bootstrap", action="store_true", help="initialize a brand new private foreground store")
-    poll.add_argument("--openclaw-local-test", action="store_true",
+    sender = poll.add_mutually_exclusive_group()
+    sender.add_argument("--openclaw-trial", action="store_true", help="use the approved cortext1 WhatsApp trial route")
+    sender.add_argument("--openclaw-local-test", action="store_true",
                       help="use the checkout's offline gateway-send fixture and local-test policy")
     poll.add_argument("--cycles", type=int, help="stop after this many completed cycles")
     demo = commands.add_parser("demo", help="create and run the two-route synthetic outage scenario")
     demo.add_argument("directory", type=Path)
     validate = commands.add_parser("config").add_subparsers(dest="command_action", required=True).add_parser("validate")
     validate.add_argument("--file", required=True, type=Path)
-    validate.add_argument("--openclaw-local-test", action="store_true", help="validate a local-test policy")
+    validation = validate.add_mutually_exclusive_group()
+    validation.add_argument("--openclaw-trial", action="store_true", help="validate the cortext1 trial policy offline")
+    validation.add_argument("--openclaw-local-test", action="store_true", help="validate a local-test policy")
     inspections = commands.add_parser("inspect").add_subparsers(dest="command_action", required=True)
     for operation in ("health", "incidents", "outbox"):
         inspect = inspections.add_parser(operation)
@@ -324,16 +329,23 @@ def main(argv=None):
         elif args.command == "run":
             if args.cycles is not None and args.cycles < 1:
                 raise ConfigError("INVALID_CYCLE_LIMIT")
+            transport = None
+            if args.openclaw_trial:
+                transport = LiveOpenClawTransport()
+            elif args.openclaw_local_test:
+                transport = LocalOpenClawTransport()
             with _stop_on_signals() as stop:
                 return foreground(args.config, bootstrap=args.bootstrap, stop=stop, cycle_limit=args.cycles,
-                                  transport=LocalOpenClawTransport() if args.openclaw_local_test else None,
+                                  transport=transport,
                                   report=lambda cycle: print(json.dumps(cycle), flush=True))
         elif args.command == "inspect":
             with _inspection_deadline():
                 result = inspect_command(args)
         else:
             config = load_config(args.file)
-            if args.openclaw_local_test:
+            if args.openclaw_trial:
+                admit_primary_profile(load_policy(config["route_policy_path"]), LIVE_OPENCLAW_PROFILE)
+            elif args.openclaw_local_test:
                 admit_primary_profile(load_policy(config["route_policy_path"]), LOCAL_OPENCLAW_PROFILE)
             else:
                 _policy(config)
@@ -346,7 +358,8 @@ def main(argv=None):
             return 4
         return 3 if str(exc) in {"STORE_MISSING", "STORE_EMPTY", "STORE_IDENTITY_MISMATCH", "UNSAFE_STORE_FILE"} else 2
     except ValueError as exc:
-        code = "INCOMPATIBLE" if str(exc) in {"UNSUPPORTED_STATE_VERSION", "UNRECOGNIZED_STATE"} else "INVALID_EVALUATION"
+        code = "INCOMPATIBLE" if str(exc) in {"UNSUPPORTED_STATE_VERSION", "UNRECOGNIZED_STATE",
+                                               "TRIAL_STORE_PROFILE_MISMATCH"} else "INVALID_EVALUATION"
         print(json.dumps({"error": code}), file=sys.stderr)
         return 4 if code == "INCOMPATIBLE" else 2
     except (OSError, sqlite3.Error, RuntimeError) as exc:

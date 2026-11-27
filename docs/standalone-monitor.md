@@ -80,6 +80,14 @@ python3 -B scripts/pulse run --openclaw-local-test --config "$config" --bootstra
 
 The foreground summary reports `OPENCLAW_LOCAL_TEST` and a per-cycle attempt count. The outbox records the redacted message, the digest of the complete request committed before execution and the normalized synthetic receipt. The production profile has a different binding identity and requires target-host qualification. Replay continues to admit the in-process fake alone.
 
+### OpenClaw operator trial on cortext1
+
+The foreground command selects the live sender only with `--openclaw-trial`. Its default is the fake primary. Use `scripts/pulse config validate --openclaw-trial --file "$config"` to check an assembled MC14/MC15 pair offline. The private pending route fragment still needs an actual approval window before it can form part of a valid MC15. A disabled route produces zero attempts.
+
+For the separately authorized trial, use a new private state directory, disabled heartbeats, and the approved `operator-whatsapp-test` route. The live sender runs as `agent`, checks the pinned launcher, release, loopback configuration and configured WhatsApp group, and resolves the protected `caleb-loop` file under `~/.pulse-qualification/whatsapp-operator/`. The CLI reads the existing shared credential through its protected OpenClaw configuration. Monitor reads back the approved policy and checks its digest and validity interval before invoking the sender.
+
+The trial store reserves one labeled opening and one verified resolution for the same incident. The reservations survive restart. Continue the same trial with the same store. The foreground report identifies `OPENCLAW_TRIAL` and shows the number of attempts. Inspect the outbox for receipts and independently verify receipt of both messages in the group. Disable the route at the end of the window. [Trial binding and host evidence](evidence/openclaw-whatsapp-operator-route.md)
+
 ### Bind required route files
 
 Declare each required service route in MC14 `service_routes` and map its three stages to qualified FILE bindings. The foreground reader supports `service-route-assessment-v1` for an end-to-end producer that measures scheduling, dispatch and provider delivery. Pin each source path to the publisher when preparing the configuration. Use the [two-route MC14 example](../contracts/examples/valid/runtime-config.two-routes.json) for the binding shape.

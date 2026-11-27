@@ -54,6 +54,7 @@ class Snapshot(_FrozenDict):
 
 
 _CONFIG_LIMIT = 65536
+SPINE_WORKER_UNITS = frozenset({"spine-worker.service", "prod-spine-worker.service"})
 _SCHEMA_DIR = Path(__file__).resolve().parents[2] / "contracts" / "schemas"
 _PROFILE_KINDS = {
     "spine-tickerd-legacy-1": "FILE",
@@ -322,9 +323,26 @@ def load_policy(path):
 
 FAKE_PROFILE = "fake-primary-v1"
 LOCAL_OPENCLAW_PROFILE = "openclaw-local-test-v1"
+LIVE_OPENCLAW_PROFILE = "openclaw-send-2026.6.6-1"
+OPENCLAW_PROFILES = (LOCAL_OPENCLAW_PROFILE, LIVE_OPENCLAW_PROFILE)
+
+
+def check_trial_route(route):
+    primary = route.get("primary") or {}
+    if (route["route_id"] != "operator-whatsapp-test" or route["audience"] != "operator"
+            or set(route["allowed_classes"]) != {"CRITICAL", "RECOVERY"} or route.get("fallback")
+            or primary.get("profile_id") != LIVE_OPENCLAW_PROFILE or primary.get("channel") != "whatsapp"
+            or primary.get("destination_ref") != "caleb-loop"
+            or primary.get("credential_ref") != "agent-openclaw-local-config"):
+        raise ConfigError("OPERATOR_TRIAL_BINDING_REQUIRED")
 
 
 def admit_primary_profile(policy, profile):
+    if profile == LIVE_OPENCLAW_PROFILE:
+        for route in policy["routes"]:
+            if route["enabled"]:
+                check_trial_route(route)
+        return policy
     if any(r["enabled"] and r.get("primary") and r["primary"]["profile_id"] != profile
            for r in policy["routes"]):
         raise ConfigError("FAKE_PRIMARY_REQUIRED" if profile == FAKE_PROFILE else "LOCAL_OPENCLAW_PROFILE_REQUIRED")

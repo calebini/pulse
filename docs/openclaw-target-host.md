@@ -66,4 +66,4 @@ Trace a provider-originated, case-preserving `messageId` through the CLI output.
 | Native request/result mapping and retry/dedupe evidence references | |
 | First mismatch or missing evidence, with the affected gate | |
 
-Use **ready to propose a live trial** only when all four checks have matching evidence. Use **blocked** for a demonstrated mismatch and **unverified** for missing evidence. The current foreground CLI offers fake and local-test transports. A live trial also requires a reviewed binding to the installed sender and separate authorization for its two messages. Deadman and off-host heartbeats stay deferred.
+Use **ready to propose a live trial** only when all four checks have matching evidence. Use **blocked** for a demonstrated mismatch and **unverified** for missing evidence. The foreground CLI offers an explicit operator-trial sender in addition to the fake and local-test transports. The trial requires a reviewed binding to the installed sender and separate authorization for its two messages. Deadman and off-host heartbeats stay deferred. [Trial operation](standalone-monitor.md#openclaw-operator-trial-on-cortext1)

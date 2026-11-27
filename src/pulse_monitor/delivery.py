@@ -6,7 +6,7 @@ import hashlib
 import json
 import uuid
 
-from .config import FAKE_PROFILE, LOCAL_OPENCLAW_PROFILE, validate_contract
+from .config import FAKE_PROFILE, LIVE_OPENCLAW_PROFILE, OPENCLAW_PROFILES, validate_contract
 
 
 def encode(value):
@@ -53,6 +53,7 @@ class FakePrimaryTransport:
     """Deterministic local simulation. No destination, credential or network adapter."""
 
     profile = FAKE_PROFILE
+    label = "FAKE"
 
     def __init__(self, outcomes=()):
         self.outcomes = iter((outcomes,) if isinstance(outcomes, str) else outcomes)
@@ -199,6 +200,12 @@ class Delivery:
         if now >= expiry:
             self.record(episode, rid, kind, slot, policy, "TTL_EXPIRED")
             return
+        if self.profile == LIVE_OPENCLAW_PROFILE:
+            # The isolated trial store admits one opening and one resolution, including across restarts.
+            if kind not in {"OPEN", "RESOLVED"} or self.db.execute(
+                    "SELECT 1 FROM trial_slots WHERE kind=? OR episode_id<>?", (kind, eid)).fetchone():
+                self.record(episode, rid, kind, slot, policy, "TRIAL_SLOT_BLOCKED")
+                return
         primary = route["primary"]
         cap = policy[route["audience"] + "_cap_per_10min"]
         # Budgets belong to logical intents. Across boot boundaries, hold prior
@@ -220,8 +227,11 @@ class Delivery:
             (key, eid, rid, route["audience"], binding(route), primary["destination_digest"], revision(policy),
              kind, slot, severity, episode["revision"], now, expiry, boot, mono))
 
-        if self.profile == LOCAL_OPENCLAW_PROFILE:
+        if self.profile in OPENCLAW_PROFILES:
             message = render_message(eid, route["audience"], kind, severity)
+            if self.profile == LIVE_OPENCLAW_PROFILE:
+                self.db.execute("INSERT INTO trial_slots VALUES (?,?)", (kind, eid))
+                message = "Operator trial. " + message
             self.db.execute("INSERT INTO notice_payloads VALUES (?,?,?)", (key, message, digest(message)))
         self.enforce_capacity()
 
@@ -336,7 +346,7 @@ class Delivery:
             self.db.execute("INSERT INTO attempts VALUES (?,?,?,?,?,NULL,NULL)",
                             (attempt_id, key, ordinal, row["binding"], revision(policy)))
             request = None
-            if self.profile == LOCAL_OPENCLAW_PROFILE:
+            if self.profile in OPENCLAW_PROFILES:
                 request = self.record_request(row, attempt_id, ordinal, revision(policy), now, provenance)
             claim = Claim(attempt_id, key, row["route_id"], row["audience"], row["kind"],
                           row["severity"], ordinal, request)
@@ -349,8 +359,9 @@ class Delivery:
         payload = self.db.execute("SELECT * FROM notice_payloads WHERE notification_key=?",
                                   (row["notification_key"],)).fetchone()
         stamp = datetime.fromtimestamp(now, timezone.utc).isoformat().replace("+00:00", "Z")
+        basis = provenance["basis"] if self.profile == LIVE_OPENCLAW_PROFILE else "SYNTHETIC"
         common = dict(version="1.0.0", created_at=stamp, correlation_id="incident:" + row["episode_id"],
-                      provenance=dict(provenance, component="monitor", basis="SYNTHETIC", build_id=self.profile),
+                      provenance=dict(provenance, component="monitor", basis=basis, build_id=self.profile),
                       notification_key=row["notification_key"], policy_digest=policy_digest, route_id=row["route_id"])
         attempt_ref = "delivery-attempt:" + attempt_id
         request = dict(common, contract="pulse.transport-request", id="request:" + attempt_id, attempt_ref=attempt_ref,
@@ -376,7 +387,7 @@ class Delivery:
         if outcome not in {"ACCEPTED","CONFIRMED","SAFE_RETRY","FAILED","UNKNOWN"}:
             outcome = "UNKNOWN"
         audit = None
-        if json.loads(attempt["binding"])[2] == LOCAL_OPENCLAW_PROFILE:
+        if json.loads(attempt["binding"])[2] in OPENCLAW_PROFILES:
             audit = self.db.execute("SELECT * FROM transport_attempts WHERE attempt_id=?", (claim.attempt_id,)).fetchone()
             if receipt is None or not audit:
                 raise ValueError("UNMATCHED_RECEIPT")

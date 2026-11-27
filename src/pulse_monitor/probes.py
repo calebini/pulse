@@ -12,7 +12,7 @@ import subprocess
 import sys
 from time import monotonic
 
-from .config import ConfigError, _decode
+from .config import ConfigError, SPINE_WORKER_UNITS, _decode
 from .evaluation import HostObservation
 
 
@@ -40,7 +40,8 @@ def command(binding):
         return worker_command("kernel-clock")
     if profile == "tcp-reachability-1":
         return worker_command("loopback-connect", binding["endpoint"].rsplit(":", 1)[1])
-    if profile == PROCESS_PROFILE and binding["unit_name"] in {"spine-worker.service", "openclaw-gateway.service"}:
+    if profile == PROCESS_PROFILE and (binding["unit_name"] in SPINE_WORKER_UNITS
+                                       or binding["unit_name"] == "openclaw-gateway.service"):
         return ["/usr/bin/systemctl", "show", "--no-pager",
                 "--property=ActiveState,SubState,Result,NRestarts,InvocationID", "--",
                 binding["unit_name"]]

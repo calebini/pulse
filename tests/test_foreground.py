@@ -23,7 +23,8 @@ from pulse_monitor.config import ConfigError, LOCAL_OPENCLAW_PROFILE, load_confi
 from pulse_monitor.config_reload import ConfigReload
 from pulse_monitor.demo import example
 from pulse_monitor.evaluation import evaluate_cycle
-from pulse_monitor.openclaw import LOCAL_COMMAND, LocalOpenClawTransport, _gateway_send, _invoke
+from pulse_monitor.openclaw import (LOCAL_COMMAND, LiveOpenClawTransport, LocalOpenClawTransport,
+                                   _gateway_send, _invoke)
 from pulse_monitor.probes import HostProbes, command
 
 
@@ -288,6 +289,86 @@ class ForegroundMonitor(unittest.TestCase):
 
     def test_openclaw_whatsapp_matching_tojid_accepts_provider_id(self):
         self.exercise_whatsapp_receipt("accept")
+
+    def prepare_operator_trial(self):
+        home = self.policy_path.parent
+        dest = home / ".pulse-qualification/whatsapp-operator/caleb-loop"
+        dest.parent.mkdir(parents=True)
+        dest.write_text("111-1@g.us")
+        dest.chmod(0o600)
+        policy = json.loads(self.policy_path.read_bytes())
+        route = policy["routes"][0]
+        route.update(route_id="operator-whatsapp-test", allowed_classes=["CRITICAL", "RECOVERY"])
+        route["primary"].update(profile_id=LiveOpenClawTransport.profile, channel="whatsapp",
+                                credential_ref="agent-openclaw-local-config", destination_ref="caleb-loop",
+                                destination_digest="sha256:" + sha256(dest.read_bytes()).hexdigest())
+        self.write(self.policy_path, policy)
+        return home, policy
+
+    def test_openclaw_trial_uses_two_labeled_slots_and_observed_receipts(self):
+        home, _ = self.prepare_operator_trial()
+        self.add_service_routes()
+        clock = PollClock()
+        self.publish_cycle(clock, 1, down=True)
+        reports = []
+
+        def publish(cycle):
+            reports.append(cycle)
+            seq = cycle["sequence"] + 1
+            if seq == 18:
+                clock.elapsed += 360
+            self.publish_cycle(clock, seq, down=seq <= 2 or seq >= 18, advance=5)
+
+        directory, command = self.local_trial("accept")
+        with patch("pulse_monitor.openclaw.AGENT_HOME", home), patch("pulse_monitor.openclaw.LIVE_COMMAND", command), \
+                patch("pulse_monitor.openclaw._trial_environment", return_value={"LC_ALL": "C"}) as preflight:
+            self.run_on_clock(clock, 21, publish, transport=LiveOpenClawTransport())
+        self.assertEqual(preflight.call_count, 2)
+        self.assertEqual(len((directory / "effects.jsonl").read_text().splitlines()), 2)
+        self.assertTrue(all((r["primary_transport"], r["off_host_monitoring"]) == ("OPENCLAW_TRIAL", "DISABLED")
+                            for r in reports))
+        with closing(sqlite3.connect(self.state / "pulse.sqlite")) as db:
+            rows = db.execute("SELECT request,receipt FROM transport_attempts ORDER BY rowid").fetchall()
+            self.assertEqual(db.execute("SELECT count(DISTINCT episode_id) FROM trial_slots").fetchone()[0], 1)
+            self.assertGreater(db.execute("SELECT count(*) FROM episodes").fetchone()[0], 1)
+        for (request, receipt), kind in zip(rows, ("OPEN", "RESOLVED"), strict=True):
+            self.assertTrue(json.loads(request)["message"].startswith(f"Operator trial. {kind}."))
+            self.assertEqual(json.loads(receipt)["provenance"]["basis"], "OBSERVED")
+            self.assertEqual(json.loads(receipt)["outcome"], "ACCEPTED")
+            self.assertNotIn("@g.us", request + receipt)
+
+    def test_openclaw_trial_disabled_and_wrong_credential_block_dispatch(self):
+        _, policy = self.prepare_operator_trial()
+        route = policy["routes"][0]
+        route["enabled"] = False
+        self.write(self.policy_path, policy)
+        self.sample()
+        with patch("pulse_monitor.openclaw._invoke", side_effect=AssertionError("unexpected send")):
+            self.run_on_clock(PollClock(), 2, lambda _: None, transport=LiveOpenClawTransport())
+            route["enabled"] = True
+            route["primary"]["credential_ref"] = "local-test"
+            self.write(self.policy_path, policy)
+            with self.assertRaisesRegex(ConfigError, "OPERATOR_TRIAL_BINDING_REQUIRED"):
+                self.run_on_clock(PollClock(), 1, lambda _: None, transport=LiveOpenClawTransport(), bootstrap=False)
+
+    def test_openclaw_trial_rechecks_policy_after_claim(self):
+        home, policy = self.prepare_operator_trial()
+        self.sample()
+
+        def revoke(_destination):
+            policy["routes"][0]["enabled"] = False
+            self.write(self.policy_path, policy)
+            return {"LC_ALL": "C"}
+
+        with patch("pulse_monitor.openclaw.AGENT_HOME", home), \
+                patch("pulse_monitor.openclaw._trial_environment", side_effect=revoke), \
+                patch("pulse_monitor.openclaw._invoke", side_effect=AssertionError("revoked route")):
+            self.run_on_clock(PollClock(), 3, lambda _: None, transport=LiveOpenClawTransport())
+        with closing(sqlite3.connect(self.state / "pulse.sqlite")) as db:
+            receipt = json.loads(db.execute("SELECT receipt FROM transport_attempts").fetchone()[0])
+        self.assertEqual((receipt["outcome"], receipt["reason_code"]), ("FAILED", "TRIAL_POLICY_CHANGED"))
+        with self.assertRaisesRegex(ValueError, "TRIAL_STORE_PROFILE_MISMATCH"):
+            self.run_on_clock(PollClock(), 1, lambda _: None, bootstrap=False)
 
     def test_openclaw_whatsapp_mismatched_tojid_freezes_replay(self):
         self.exercise_whatsapp_receipt("wrong-jid")

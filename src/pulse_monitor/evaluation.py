@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 
-from .config import ConfigError, validate_contract
+from .config import ConfigError, SPINE_WORKER_UNITS, validate_contract
 
 
 SEMANTIC = "spine-tickerd-legacy-1"
@@ -423,7 +423,7 @@ def evaluate_cycle(config: dict, policy: dict, observations: dict, *, now: datet
         validate_contract(probe, "probe-result")
     semantic = [p for c, p in probes.items() if bindings[c]["profile_id"] == SEMANTIC]
     processes = [p for c, p in probes.items() if bindings[c]["profile_id"] == "systemd-show-1"
-                 and bindings[c].get("unit_name") == "spine-worker.service" and service == "spine"]
+                 and bindings[c].get("unit_name") in SPINE_WORKER_UNITS and service == "spine"]
     fatal = [p for p in semantic if p.get("producer_state") == "DOWN"]
     readiness = _dimension([p for p in semantic if p["required"]], "readiness", "NOT_READY", "READY")
     liveness = _dimension(processes, "liveness", "DEAD", "ALIVE")
