@@ -20,3 +20,18 @@ release="$HOME/.local/share/pulse-monitor/releases/3e33605182b7d928106cf351e409c
 ```
 
 To stop the pilot and disable automatic startup, use `systemctl --user disable --now pulse-monitor.service`. The private store retains its evidence. Use `systemctl --user enable --now pulse-monitor.service` to resume with the same store.
+
+## Evidence Spine already records
+
+On 27 November 2026 at 16:35 UTC, two read-only snapshots of the running production worker's ledger on `cortext1` covered the same two active WhatsApp targets as the pilot configuration. The worker ran Spine `0.13.1+a3f231d`. Counts below cover retained ledger history. The due count applies only to work already generated.
+
+| WhatsApp target | Active policies with schedules | Generated work (eligible / succeeded / cancelled) | OpenClaw attempts (succeeded / failed) | Latest successful handoff (UTC) |
+|---|---:|---:|---:|---|
+| `caleb-loop-whatsapp-target` | 26 | 92 / 50 / 8 | 50 / 5 | 24 Nov 22:16 |
+| `family-loop-whatsapp-target` | 157 | 58 / 101 / 29 | 101 / 11 | 27 Nov 10:30 |
+
+- **Scheduling.** Join `notification_schedules.policy_id` to `notification_policies.policy_id` for the configured schedule and target. Each generated reminder in `work_instances` carries its own `delivery_target_id`, eligibility time, status and optional next-attempt time. Neither route had eligible work due by both the eligibility and retry clocks at inspection. Detecting a missed generation requires comparing expected occurrences with generated work.
+- **Dispatch.** Join `side_effect_attempts.work_instance_id` to `work_instances.work_instance_id` and select the OpenClaw adapter. Spine records the attempt start before the external write, and records completion time, outcome and reason when available. Retry attempts count separately. Caleb-loop had five historical gateway CLI timeouts. Family-loop had nine timeouts and two transient gateway errors.
+- **Delivery.** Every successful attempt on both routes carried `openclaw_delivered`, a provider reference and a response hash. The deployed adapter assigns that result after a successful gateway command returns a usable reference. This is evidence of provider handoff. Receipt by a group member or device remains unverified by these records.
+
+The worker health file reports service-wide readiness and cycle progress. Both routes still have unbound scheduling, dispatch and delivery sources in Monitor. The next step is to qualify a read-only assessment that compares expected work with observed progress and preserves uncertainty during quiet periods. Re-reading an old handoff cannot establish fresh delivery capability. At inspection the pilot was active with the fake primary, all alert routes and heartbeats disabled, and zero Pulse notices or attempts.
