@@ -48,3 +48,9 @@ At 17:05 UTC both systemd user services were active and enabled under `agent` on
 With both writers stopped, the migration compared all copied state files by SHA-256, verified the archive by checksum, and ran SQLite integrity checks on the Monitor, live overdue, and fake overdue stores. It retained their store IDs and updated the marker paths. The main store contained one incident, three transitions and 40,801 evaluations at cutover. Both production outboxes were empty. A post-start check matched the original incident ID and open state and verified its transition history. The original stores were retained as cutover snapshots.
 
 Health, incident, and outbox inspection each returned `OK`. Spine was `ALIVE / READY`. Monitor retained its prior impairment and both required service routes reported incomplete delivery evidence. The live overdue service polled both routes and reported `QUIET`. Its approved WhatsApp destination remained `caleb-loop`, with zero live attempts. General alert routes and heartbeats were disabled.
+
+## Worker-down alert on 29 November 2026
+
+Release `75dd550` added `--worker-down` to the existing live operator alert unit. A host rehearsal used synthetic Monitor evaluations and a fake sender. With the reminder ledger absent it recorded one opening at 120 seconds and one resolution at the first running-and-ready sample at 130 seconds. The production Spine worker kept running throughout the rehearsal.
+
+At 17:11 UTC both Pulse units were active and enabled on the new release with zero automatic restarts. The live alert polled `UP` for the worker and `QUIET` for reminders. A subsequent production evaluation confirmed `PROCESS_RUNNING` and `PRODUCER_UP`. Operator policy revision 2 covers sustained worker downtime and overdue reminders on the same `caleb-loop` binding. The live outbox had zero notices and attempts at activation. General alert routes and heartbeats remained disabled.
