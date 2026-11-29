@@ -324,7 +324,8 @@ def load_policy(path):
 FAKE_PROFILE = "fake-primary-v1"
 LOCAL_OPENCLAW_PROFILE = "openclaw-local-test-v1"
 LIVE_OPENCLAW_PROFILE = "openclaw-send-2026.6.6-1"
-OPENCLAW_PROFILES = (LOCAL_OPENCLAW_PROFILE, LIVE_OPENCLAW_PROFILE)
+OVERDUE_OPENCLAW_PROFILE = "openclaw-overdue-caleb-loop-v1"
+OPENCLAW_PROFILES = (LOCAL_OPENCLAW_PROFILE, LIVE_OPENCLAW_PROFILE, OVERDUE_OPENCLAW_PROFILE)
 
 
 def check_trial_route(route):
@@ -335,6 +336,22 @@ def check_trial_route(route):
             or primary.get("destination_ref") != "caleb-loop"
             or primary.get("credential_ref") != "agent-openclaw-local-config"):
         raise ConfigError("OPERATOR_TRIAL_BINDING_REQUIRED")
+
+
+def check_overdue_policy(policy, profile):
+    routes = policy["routes"]
+    if len(routes) != 1 or policy["green_pulse_enabled"]:
+        raise ConfigError("OVERDUE_OPERATOR_ROUTE_REQUIRED")
+    route = routes[0]
+    primary = route.get("primary") or {}
+    if (route["route_id"] != "overdue-caleb-loop" or route["audience"] != "operator"
+            or set(route["allowed_classes"]) != {"CRITICAL", "RECOVERY"} or route.get("fallback")
+            or primary.get("profile_id") != profile or primary.get("channel") != "whatsapp"
+            or primary.get("destination_ref") != "caleb-loop"
+            or (profile == OVERDUE_OPENCLAW_PROFILE and primary.get("credential_ref") not in
+                 {"pulse-overdue-gateway", "agent-openclaw-local-config"})):
+        raise ConfigError("OVERDUE_OPERATOR_ROUTE_REQUIRED")
+    return route
 
 
 def admit_primary_profile(policy, profile):

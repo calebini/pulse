@@ -6,7 +6,7 @@ import hashlib
 import json
 import uuid
 
-from .config import FAKE_PROFILE, LIVE_OPENCLAW_PROFILE, OPENCLAW_PROFILES, validate_contract
+from .config import FAKE_PROFILE, LIVE_OPENCLAW_PROFILE, OPENCLAW_PROFILES, OVERDUE_OPENCLAW_PROFILE, validate_contract
 
 
 def encode(value):
@@ -123,6 +123,16 @@ def render_message(episode_id, audience, kind, severity):
     return f"{prefix}{text} Reference {episode_id[:8]}."
 
 
+def overdue_message(episode_id, kind):
+    if kind == "OPEN":
+        description = "A Spine WhatsApp reminder is at least two minutes overdue."
+    elif kind == "RESOLVED":
+        description = "Spine recorded provider handoff for all reminders in this overdue incident."
+    else:
+        raise ValueError("INVALID_OVERDUE_NOTICE")
+    return f"{kind}. {description} Reference {episode_id[:8]}."
+
+
 MAX_OUTSTANDING_ROWS = 10000
 MAX_OUTSTANDING_BYTES = 64 * 1024 * 1024
 _OUTSTANDING = "state IN ('QUEUED','RETRY_WAIT','IN_FLIGHT','UNKNOWN')"
@@ -213,7 +223,7 @@ class Delivery:
         count = self.db.execute(
             """SELECT count(*) FROM notices WHERE audience=? AND destination_digest=? AND
             ((boot_id=? AND created_mono>?) OR (boot_id<>? AND
-             (? - (SELECT min(mono) FROM evaluations WHERE boot_id=?) < 600 OR created_at>?)))""",
+             (? - coalesce((SELECT min(mono) FROM evaluations WHERE boot_id=?),0) < 600 OR created_at>?)))""",
             (route["audience"], primary["destination_digest"], boot, mono - 600,
              boot, mono, boot, now - 600)).fetchone()[0]
         reserved = kind == "RESOLVED" or (kind == "OPEN" and severity == "CRITICAL")
@@ -228,7 +238,10 @@ class Delivery:
              kind, slot, severity, episode["revision"], now, expiry, boot, mono))
 
         if self.profile in OPENCLAW_PROFILES:
-            message = render_message(eid, route["audience"], kind, severity)
+            if self.profile == OVERDUE_OPENCLAW_PROFILE:
+                message = overdue_message(eid, kind)
+            else:
+                message = render_message(eid, route["audience"], kind, severity)
             if self.profile == LIVE_OPENCLAW_PROFILE:
                 self.db.execute("INSERT INTO trial_slots VALUES (?,?)", (kind, eid))
                 message = "Operator trial. " + message
@@ -359,7 +372,7 @@ class Delivery:
         payload = self.db.execute("SELECT * FROM notice_payloads WHERE notification_key=?",
                                   (row["notification_key"],)).fetchone()
         stamp = datetime.fromtimestamp(now, timezone.utc).isoformat().replace("+00:00", "Z")
-        basis = provenance["basis"] if self.profile == LIVE_OPENCLAW_PROFILE else "SYNTHETIC"
+        basis = provenance["basis"] if self.profile in (LIVE_OPENCLAW_PROFILE, OVERDUE_OPENCLAW_PROFILE) else "SYNTHETIC"
         common = dict(version="1.0.0", created_at=stamp, correlation_id="incident:" + row["episode_id"],
                       provenance=dict(provenance, component="monitor", basis=basis, build_id=self.profile),
                       notification_key=row["notification_key"], policy_digest=policy_digest, route_id=row["route_id"])

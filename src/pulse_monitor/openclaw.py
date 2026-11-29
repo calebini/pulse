@@ -11,9 +11,9 @@ import subprocess
 import sys
 from time import monotonic
 
-from .delivery import digest, encode, timestamp
+from .delivery import digest, encode, overdue_message, timestamp
 from .config import (ConfigError, LIVE_OPENCLAW_PROFILE, LOCAL_OPENCLAW_PROFILE, _bounded_read, _decode,
-                     check_trial_route, load_policy, read_json_file, validate_contract)
+                     OVERDUE_OPENCLAW_PROFILE, check_overdue_policy, check_trial_route, load_policy, read_json_file, validate_contract)
 
 
 LOCAL_COMMAND = (sys.executable, "-I", "-B",
@@ -134,7 +134,7 @@ LIVE_COMMAND = ("/usr/local/bin/openclaw",)
 LIVE_RELEASE = Path("/opt/agent/openclaw-2026.6.6+listenonly")
 
 
-def _trial_environment(destination):
+def _gateway_environment(destination, *, home):
     account = pwd.getpwuid(os.geteuid())
     if (os.uname().nodename.split(".")[0] != "cortext1" or account.pw_name != "agent"
             or Path(account.pw_dir) != AGENT_HOME):
@@ -143,7 +143,7 @@ def _trial_environment(destination):
     if (hashlib.sha256(launcher).hexdigest() != "e11969fbe72394db47bdaf5dd53986bd85b9f39646f254b5d5caa1c274133875"
             or Path("/opt/agent/openclaw").resolve(strict=True) != LIVE_RELEASE):
         raise ConfigError("TRIAL_LAUNCHER_MISMATCH")
-    path = AGENT_HOME / ".openclaw/openclaw.json"
+    path = home / ".openclaw/openclaw.json"
     config = read_json_file(path, max_bytes=1024 * 1024, private=True)
     gateway = config["gateway"]
     whatsapp = config["channels"]["whatsapp"]
@@ -154,7 +154,19 @@ def _trial_environment(destination):
             or whatsapp.get("defaultAccount", "default") != "default" or whatsapp.get("enabled") is False
             or account.get("enabled") is not True or account.get("groups", {}).get(destination, {}).get("listenOnly") is not False):
         raise ConfigError("TRIAL_GATEWAY_BINDING_MISMATCH")
-    return {"LC_ALL": "C", "PATH": "/usr/bin:/bin", "HOME": str(AGENT_HOME), "OPENCLAW_CONFIG_PATH": str(path)}
+    return {"LC_ALL": "C", "PATH": "/usr/bin:/bin", "HOME": str(home), "OPENCLAW_CONFIG_PATH": str(path)}
+
+
+def _trial_environment(destination):
+    return _gateway_environment(destination, home=AGENT_HOME)
+
+
+def _caleb_loop_destination(primary):
+    path = AGENT_HOME / ".pulse-qualification/whatsapp-operator/caleb-loop"
+    destination = _bounded_read(path, 1024, private=True).decode("ascii")
+    if not re.fullmatch(r"[0-9]+(?:-[0-9]+)?@g\.us", destination) or digest(destination) != primary["destination_digest"]:
+        raise ConfigError("DESTINATION_MISMATCH")
+    return destination
 
 
 class LiveOpenClawTransport:
@@ -163,10 +175,7 @@ class LiveOpenClawTransport:
 
     def send(self, request, primary, policy_path):
         try:
-            raw = _bounded_read(AGENT_HOME / ".pulse-qualification/whatsapp-operator/caleb-loop", 1024, private=True)
-            destination = raw.decode("ascii")
-            if not re.fullmatch(r"[0-9]+(?:-[0-9]+)?@g\.us", destination) or digest(destination) != primary["destination_digest"]:
-                raise ConfigError("DESTINATION_MISMATCH")
+            destination = _caleb_loop_destination(primary)
             env = _trial_environment(destination)
             policy = load_policy(policy_path)
             route = next((r for r in policy["routes"] if r["route_id"] == request["route_id"]), None)
@@ -181,4 +190,42 @@ class LiveOpenClawTransport:
             return _receipt(request, "FAILED", str(exc))
         except (KeyError, TypeError, AttributeError, UnicodeError, OSError, RuntimeError):
             return _receipt(request, "FAILED", "TRIAL_BINDING_UNAVAILABLE")
+        return _gateway_send(LIVE_COMMAND, request, "whatsapp", destination, env=env)
+
+
+class OverdueOpenClawTransport:
+    profile = OVERDUE_OPENCLAW_PROFILE
+
+    def binding(self, primary):
+        destination = _caleb_loop_destination(primary)
+        if primary["credential_ref"] == "agent-openclaw-local-config":
+            home = AGENT_HOME
+        elif primary["credential_ref"] == "pulse-overdue-gateway":
+            home = AGENT_HOME / ".config/pulse-overdue/sender"
+        else:
+            raise ConfigError("OVERDUE_CREDENTIAL_MISMATCH")
+        try:
+            return destination, _gateway_environment(destination, home=home)
+        except (KeyError, TypeError, AttributeError, UnicodeError, OSError, RuntimeError) as exc:
+            raise ConfigError("OVERDUE_BINDING_UNAVAILABLE") from exc
+
+    def send(self, request, primary, policy_path):
+        try:
+            policy = load_policy(policy_path)
+            route = check_overdue_policy(policy, self.profile)
+            if (not route["enabled"] or route["primary"] != primary or route["route_id"] != request["route_id"]
+                    or policy.digest != request["policy_digest"]):
+                raise ConfigError("OVERDUE_POLICY_CHANGED")
+            incident = request["correlation_id"].removeprefix("incident:")
+            if not any(request["message"] == overdue_message(incident, kind) for kind in ("OPEN", "RESOLVED")):
+                raise ConfigError("INVALID_OVERDUE_NOTICE")
+            destination, env = self.binding(primary)
+            approval = route["approval"]
+            now = datetime.now(timezone.utc).timestamp()
+            if not timestamp(approval["approved_at"]) <= now < timestamp(approval["expires_at"]):
+                raise ConfigError("OVERDUE_APPROVAL_EXPIRED")
+        except ConfigError as exc:
+            return _receipt(request, "FAILED", str(exc))
+        except (KeyError, TypeError, AttributeError, UnicodeError, OSError, RuntimeError):
+            return _receipt(request, "FAILED", "OVERDUE_BINDING_UNAVAILABLE")
         return _gateway_send(LIVE_COMMAND, request, "whatsapp", destination, env=env)

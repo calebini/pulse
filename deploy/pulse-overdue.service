@@ -1,0 +1,13 @@
+[Unit]
+Description=Pulse overdue Spine reminder alerts for caleb-loop
+After=network-online.target
+
+[Service]
+Type=simple
+UMask=0077
+ExecStart=/usr/bin/python3 -IB %h/.local/share/pulse-monitor/overdue/scripts/pulse overdue --config %h/.config/pulse-monitor/monitor.json --policy %h/.config/pulse-monitor/overdue-route.json --live
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

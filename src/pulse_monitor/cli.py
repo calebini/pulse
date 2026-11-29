@@ -301,6 +301,12 @@ def main(argv=None):
     sender.add_argument("--openclaw-local-test", action="store_true",
                       help="use the checkout's offline gateway-send fixture and local-test policy")
     poll.add_argument("--cycles", type=int, help="stop after this many completed cycles")
+    overdue = commands.add_parser("overdue", help="watch both Spine WhatsApp routes for two-minute overdue reminders")
+    overdue.add_argument("--config", required=True, type=Path, help="existing heartbeat-disabled Monitor configuration")
+    overdue.add_argument("--policy", required=True, type=Path, help="dedicated overdue-caleb-loop alert policy")
+    overdue.add_argument("--ledger", type=Path, default=Path("/var/lib/prod-spine/spine.sqlite"))
+    overdue.add_argument("--live", action="store_true", help="enable the qualified caleb-loop sender (default is fake)")
+    overdue.add_argument("--cycles", type=int)
     demo = commands.add_parser("demo", help="create and run the two-route synthetic outage scenario")
     demo.add_argument("directory", type=Path)
     validate = commands.add_parser("config").add_subparsers(dest="command_action", required=True).add_parser("validate")
@@ -320,6 +326,10 @@ def main(argv=None):
             inspect.add_argument("--limit", type=int, default=100, help="records per page, 1 to 100")
     args = parser.parse_args(argv)
     try:
+        if args.command == "overdue":
+            from .overdue import run as run_overdue
+            with _stop_on_signals() as stop:
+                return run_overdue(args, stop)
         if args.command == "demo":
             from .demo import prepare
             cfg, frames = prepare(args.directory)
