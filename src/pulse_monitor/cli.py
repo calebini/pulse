@@ -305,6 +305,7 @@ def main(argv=None):
     overdue.add_argument("--config", required=True, type=Path, help="existing heartbeat-disabled Monitor configuration")
     overdue.add_argument("--policy", required=True, type=Path, help="dedicated overdue-caleb-loop alert policy")
     overdue.add_argument("--ledger", type=Path, default=Path("/var/lib/prod-spine/spine.sqlite"))
+    overdue.add_argument("--worker-down", action="store_true", help="also alert on two minutes of confirmed worker downtime")
     overdue.add_argument("--live", action="store_true", help="enable the qualified caleb-loop sender (default is fake)")
     overdue.add_argument("--cycles", type=int)
     demo = commands.add_parser("demo", help="create and run the two-route synthetic outage scenario")

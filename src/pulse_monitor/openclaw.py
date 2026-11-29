@@ -11,7 +11,7 @@ import subprocess
 import sys
 from time import monotonic
 
-from .delivery import digest, encode, overdue_message, timestamp
+from .delivery import OPERATOR_MESSAGES, digest, encode, overdue_message, timestamp
 from .config import (ConfigError, LIVE_OPENCLAW_PROFILE, LOCAL_OPENCLAW_PROFILE, _bounded_read, _decode,
                      OVERDUE_OPENCLAW_PROFILE, check_overdue_policy, check_trial_route, load_policy, read_json_file, validate_contract)
 
@@ -216,7 +216,8 @@ class OverdueOpenClawTransport:
                     or policy.digest != request["policy_digest"]):
                 raise ConfigError("OVERDUE_POLICY_CHANGED")
             incident = request["correlation_id"].removeprefix("incident:")
-            if not any(request["message"] == overdue_message(incident, kind) for kind in ("OPEN", "RESOLVED")):
+            if not any(request["message"] == overdue_message(incident, kind, subject)
+                       for subject, messages in OPERATOR_MESSAGES.items() for kind in messages):
                 raise ConfigError("INVALID_OVERDUE_NOTICE")
             destination, env = self.binding(primary)
             approval = route["approval"]

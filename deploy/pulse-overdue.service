@@ -1,12 +1,12 @@
 [Unit]
-Description=Pulse overdue Spine reminder alerts for caleb-loop
+Description=Pulse Spine worker and overdue reminder alerts for caleb-loop
 After=network-online.target
 
 [Service]
 Type=simple
 UMask=0077
 WorkingDirectory=/var/lib/pulse
-ExecStart=/usr/bin/python3 -IB /opt/agent/pulse/scripts/pulse overdue --config /etc/pulse/monitor.json --policy /etc/pulse/overdue-route.json --live
+ExecStart=/usr/bin/python3 -IB /opt/agent/pulse/scripts/pulse overdue --config /etc/pulse/monitor.json --policy /etc/pulse/overdue-route.json --live --worker-down
 Restart=on-failure
 RestartSec=5
 

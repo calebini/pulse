@@ -123,14 +123,34 @@ def render_message(episode_id, audience, kind, severity):
     return f"{prefix}{text} Reference {episode_id[:8]}."
 
 
-def overdue_message(episode_id, kind):
-    if kind == "OPEN":
-        description = "A Spine WhatsApp reminder is at least two minutes overdue."
-    elif kind == "RESOLVED":
-        description = "Spine recorded provider handoff for all reminders in this overdue incident."
-    else:
-        raise ValueError("INVALID_OVERDUE_NOTICE")
-    return f"{kind}. {description} Reference {episode_id[:8]}."
+OPERATOR_MESSAGES = {
+    "reminder": {
+        "OPEN": "A Spine WhatsApp reminder is at least two minutes overdue.",
+        "RESOLVED": "Spine recorded provider handoff for all reminders in this overdue incident.",
+    },
+    "worker": {
+        "OPEN": "The Spine worker has been down for at least two minutes.",
+        "CURRENT_STATUS": "The Spine worker has also been down for at least two minutes.",
+        "RESOLVED": "The Spine worker is running and ready again.",
+    },
+    "combined": {
+        "RESOLVED": "The Spine worker is running and ready again. All overdue reminders have recorded provider handoffs.",
+    },
+}
+
+
+def overdue_message(episode_id, kind, subject="reminder"):
+    label = "UPDATE" if kind == "CURRENT_STATUS" else kind
+    return f"{label}. {OPERATOR_MESSAGES[subject][kind]} Reference {episode_id[:8]}."
+
+
+def _operator_subject(episode, kind):
+    context = json.loads(episode["context"])
+    if kind == "CURRENT_STATUS":
+        return "worker"
+    if kind == "RESOLVED" and context.get("worker_affected"):
+        return "combined" if context.get("had_reminders") and not context.get("cancelled") else "worker"
+    return context.get("opening_subject", "reminder")
 
 
 MAX_OUTSTANDING_ROWS = 10000
@@ -239,7 +259,7 @@ class Delivery:
 
         if self.profile in OPENCLAW_PROFILES:
             if self.profile == OVERDUE_OPENCLAW_PROFILE:
-                message = overdue_message(eid, kind)
+                message = overdue_message(eid, kind, _operator_subject(episode, kind))
             else:
                 message = render_message(eid, route["audience"], kind, severity)
             if self.profile == LIVE_OPENCLAW_PROFILE:

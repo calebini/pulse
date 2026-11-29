@@ -13,7 +13,7 @@ from pulse_monitor.cli import main
 from pulse_monitor.config import ConfigError, OVERDUE_OPENCLAW_PROFILE, check_overdue_policy
 from pulse_monitor.demo import example, prepare
 from pulse_monitor.engine import Engine
-from pulse_monitor.config import load_policy
+from pulse_monitor.config import load_config, load_policy
 from pulse_monitor.openclaw import OverdueOpenClawTransport
 from pulse_monitor.overdue import OverdueMonitor, TARGETS, read_reminders
 
@@ -66,12 +66,12 @@ class OverdueTest(unittest.TestCase):
                            (work, self.due.isoformat(), ref))
         self.spine.commit()
 
-    def poll(self, seconds):
+    def poll(self, seconds, *options):
         output = StringIO()
         with patch("pulse_monitor.overdue.datetime", wraps=datetime) as clock, redirect_stdout(output):
             clock.now.return_value = self.due + timedelta(seconds=seconds)
             self.assertEqual(main(["overdue", "--config", str(self.cfg), "--ledger", str(self.path),
-                                   "--policy", str(self.policy), "--cycles", "1"]), 0)
+                                   "--policy", str(self.policy), "--cycles", "1", *options]), 0)
         return json.loads(output.getvalue())
 
     def notices(self):
@@ -177,3 +177,98 @@ class OverdueTest(unittest.TestCase):
         self.receipt("late", "caught-up")
         self.assertIsNone(self.poll(125)["attempt"])
         self.assertEqual(self.notices(), [])
+
+    def worker_sample(self, second, process="PROCESS_INACTIVE", semantic="SOURCE_STALE", *, boot="one", missed=False):
+        cfg = load_config(self.cfg)
+        with closing(sqlite3.connect(Path(cfg["state_dir"]) / "pulse.sqlite")) as db:
+            db.execute("""create table if not exists evaluations(
+                boot_id,seq,mono,at,snapshot,probes)""")
+            seq = db.execute("select count(*) from evaluations where boot_id=?", (boot,)).fetchone()[0] + 1
+            snap = {"provenance": {"basis": "OBSERVED", "config_digest": cfg.digest}, "host_id": cfg["host_id"],
+                    "service_id": "spine", "reason_codes": ["POLL_CYCLES_MISSED"] if missed else []}
+            probes = [{"check_id": "spine.process", "reason_code": process, "quality": "FRESH"},
+                      {"check_id": "spine.semantic", "reason_code": semantic,
+                       "quality": "STALE" if semantic == "SOURCE_STALE" else "FRESH"}]
+            db.execute("insert into evaluations values(?,?,?,?,?,?)",
+                       (boot, seq, second, self.due.timestamp()+second, json.dumps(snap), json.dumps(probes)))
+            db.commit()
+
+    def test_worker_down_without_due_work_threshold_restart_and_recovery(self):
+        for t in range(0, 120, 5):
+            self.worker_sample(t)
+        self.assertIsNone(self.poll(119, "--worker-down")["attempt"])
+        self.worker_sample(120)
+        self.assertEqual(self.poll(120, "--worker-down")["attempt"], {"kind": "OPEN", "outcome": "ACCEPTED"})
+        self.assertIsNone(self.poll(125, "--worker-down")["attempt"])
+        self.assertEqual(self.poll(135, "--worker-down")["worker"], "UNKNOWN")
+        self.worker_sample(140, process="PROCESS_RUNNING")
+        self.assertEqual(self.poll(140, "--worker-down")["status"], "AWAITING_WORKER_RECOVERY")
+        self.worker_sample(145, process="PROCESS_RUNNING", semantic="PRODUCER_UP")
+        self.assertEqual(self.poll(145, "--worker-down")["attempt"], {"kind": "RESOLVED", "outcome": "ACCEPTED"})
+        self.assertIsNone(self.poll(150, "--worker-down")["attempt"])
+        self.assertEqual(len(self.notices()), 2)
+
+    def test_evidence_gap_boot_change_and_brief_outage_do_not_page(self):
+        for t in range(0, 115, 5):
+            self.worker_sample(t)
+        self.worker_sample(115, process="PROCESS_RUNNING", semantic="PRODUCER_UP")
+        self.assertIsNone(self.poll(115, "--worker-down")["attempt"])
+        self.worker_sample(120)
+        self.assertEqual(self.poll(120, "--worker-down")["worker"], "PENDING")
+        self.worker_sample(240)
+        self.assertEqual(self.poll(240, "--worker-down")["worker"], "PENDING")
+        for t in range(245, 365, 5):
+            self.worker_sample(t, boot="two", missed=(t == 295))
+        self.worker_sample(365, boot="two")
+        self.assertEqual(self.poll(365, "--worker-down")["worker"], "PENDING")
+        self.assertFalse(self.notices())
+
+    def test_fatal_semantic_down_even_when_reminder_ledger_unavailable(self):
+        self.path = self.root / "missing-ledger"
+        for t in range(0, 125, 5):
+            self.worker_sample(t, process="PROCESS_RUNNING", semantic="PRODUCER_DOWN")
+        self.assertEqual(self.poll(120, "--worker-down")["attempt"]["kind"], "OPEN")
+        self.worker_sample(125, process="PROCESS_RUNNING", semantic="PRODUCER_UP")
+        self.assertEqual(self.poll(125, "--worker-down")["attempt"]["kind"], "RESOLVED")
+        self.assertFalse(self.path.exists())
+
+    def test_overlapping_worker_fault_updates_same_reminder_incident(self):
+        self.reminder("late", TARGETS[0])
+        self.assertEqual(self.poll(120, "--worker-down")["attempt"]["kind"], "OPEN")
+        for t in range(120, 245, 5):
+            self.worker_sample(t)
+        self.assertEqual(self.poll(240, "--worker-down")["attempt"]["kind"], "CURRENT_STATUS")
+        self.receipt("late", "caught-up")
+        self.assertIsNone(self.poll(245, "--worker-down")["attempt"])
+        self.worker_sample(250, process="PROCESS_RUNNING", semantic="PRODUCER_UP")
+        self.assertEqual(self.poll(250, "--worker-down")["attempt"]["kind"], "RESOLVED")
+        with closing(sqlite3.connect(self.store)) as db:
+            self.assertEqual(db.execute("select count(*) from episodes").fetchone()[0], 1)
+
+    def test_worker_live_templates_via_offline_gateway(self):
+        policy = json.loads(self.policy.read_bytes())
+        policy["routes"][0]["primary"].update(profile_id=OVERDUE_OPENCLAW_PROFILE,
+                                              credential_ref="agent-openclaw-local-config")
+        self.policy.write_text(json.dumps(policy))
+        policy = load_policy(self.policy)
+        sender = OverdueOpenClawTransport()
+        messages = []
+        dest = "12345@g.us"
+
+        def gateway(argv, *, env):
+            params = json.loads(argv[argv.index("--params") + 1])
+            self.assertEqual(params["to"], dest)
+            messages.append(params["message"])
+            return "GATEWAY_RESULT", {"messageId": "provider-ref", "channel": "whatsapp", "toJid": dest}
+
+        with Engine(self.root / "outbox.sqlite", primary_profile=sender.profile) as engine, patch.object(
+                sender, "binding", return_value=(dest, {})), patch("pulse_monitor.openclaw._invoke", gateway):
+            monitor = OverdueMonitor(engine, "cortext1", "boot")
+            for sec, observed in ((119, "PENDING"), (120, "DOWN"), (125, "DOWN"), (130, "UP")):
+                now = self.due + timedelta(seconds=sec)
+                monitor.observe(self.path, now, sec, policy, policy.digest, observed)
+                monitor.dispatch(sender, policy, self.policy, now, sec, policy.digest)
+            self.assertEqual(len(messages), 2)
+            self.assertTrue(messages[0].startswith("OPEN. The Spine worker has been down"))
+            self.assertTrue(messages[1].startswith("RESOLVED. The Spine worker is running and ready"))
+            self.assertEqual([r["state"] for r in engine.outbox()], ["ACCEPTED", "ACCEPTED"])

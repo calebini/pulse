@@ -13,6 +13,7 @@ from .delivery import FakePrimaryTransport, digest, encode
 from .engine import Engine
 from .openclaw import OverdueOpenClawTransport
 from .probe_worker import kernel_clock
+from .worker_watch import worker_state
 
 
 TARGETS = ("caleb-loop-whatsapp-target", "family-loop-whatsapp-target")
@@ -64,11 +65,19 @@ class OverdueMonitor:
         engine.db.execute("""CREATE TABLE IF NOT EXISTS overdue_members (
             work TEXT PRIMARY KEY, target TEXT NOT NULL, episode_id TEXT NOT NULL REFERENCES episodes)""")
 
-    def observe(self, ledger, now, mono, policy, config_digest):
+    def observe(self, ledger, now, mono, policy, config_digest, worker=None):
         engine, db = self.engine, self.engine.db
         route = check_overdue_policy(policy, engine.delivery.profile)
         tracked = dict(db.execute("SELECT work,target FROM overdue_members"))
-        pending, finished = read_reminders(ledger, now, tracked)
+        ledger_ok = True
+        try:
+            pending, finished = read_reminders(ledger, now, tracked)
+        except (ConfigError, sqlite3.Error):
+            if worker is None:
+                raise
+            ledger_ok = False
+            pending, finished = {}, {}
+        worker_down = worker == "DOWN"
         at = now.timestamp()
         snapshot = {"host_id": self.host, "service_id": "spine-overdue", "operational": "DEGRADED",
                     "id": "overdue:" + str(uuid.uuid4()), "provenance": {"config_digest": config_digest}}
@@ -76,38 +85,57 @@ class OverdueMonitor:
             engine.delivery.retain_policy(policy)
             row = db.execute("SELECT * FROM episodes WHERE fingerprint=? AND state='OPEN'",
                              (self.fingerprint,)).fetchone()
-            if not row and not pending:
+            if not row and not pending and not worker_down:
                 # A budget can become available after the handoff was first observed.
                 recent = db.execute("""SELECT e.* FROM heads h JOIN episodes e USING(episode_id)
                     JOIN transitions t ON t.episode_id=e.episode_id AND t.revision=e.revision
-                    WHERE h.fingerprint=? AND t.reason='ALL_HANDOFFS_RECORDED' AND e.changed_at>?""",
+                    WHERE h.fingerprint=? AND t.reason IN ('ALL_HANDOFFS_RECORDED','WORKER_RECOVERED') AND e.changed_at>?""",
                                     (self.fingerprint, at - 900)).fetchone()
                 if recent:
                     engine.delivery.resolve(recent, policy, at, self.boot, mono)
-                return "QUIET"
+                return "QUIET" if ledger_ok else "LEDGER_UNKNOWN"
             if row:
                 episode = dict(row)
             else:
                 episode = engine._new(self.fingerprint, snapshot, "CRITICAL", at)
-                engine._transition(episode, "OPEN", "REMINDER_OVERDUE", snapshot, at, TARGETS)
+                reason = "WORKER_DOWN_120S" if worker_down else "REMINDER_OVERDUE"
+                engine._transition(episode, "OPEN", reason, snapshot, at, TARGETS)
             eid = episode["episode_id"]
             db.executemany("INSERT OR IGNORE INTO overdue_members VALUES (?,?,?)",
                            ((work, target, eid) for work, target in pending.items()))
             db.executemany("DELETE FROM overdue_members WHERE work=?", ((work,) for work in finished))
             context = json.loads(episode["context"])
+            if not row:
+                context["opening_subject"] = "worker" if worker_down else "reminder"
+            if worker_down:
+                context["worker_affected"] = True
+            if pending or tracked:
+                context["had_reminders"] = True
             if "cancelled" in finished.values():
                 context["cancelled"] = True
-                db.execute("UPDATE episodes SET context=? WHERE episode_id=?", (encode(context), eid))
-            if db.execute("SELECT 1 FROM overdue_members LIMIT 1").fetchone():
-                # Missing previously tracked rows hold the incident open. Only fresh overdue
-                # evidence may select an opening, including after an earlier rate limit.
-                if pending:
+            updated = encode(context)
+            if updated != episode["context"]:
+                episode["context"] = updated
+                db.execute("UPDATE episodes SET context=? WHERE episode_id=?", (updated, eid))
+            members = db.execute("SELECT 1 FROM overdue_members LIMIT 1").fetchone()
+            worker_held = context.get("worker_affected") and worker != "UP"
+            if members or worker_held:
+                if pending or worker_down:
                     engine.delivery.select(episode, route, "OPEN", 1, policy, at, self.boot, mono)
+                if (worker_down and context.get("opening_subject", "reminder") == "reminder"
+                        and db.execute("""SELECT 1 FROM notices WHERE episode_id=? AND kind='OPEN'
+                                          AND state IN ('ACCEPTED','CONFIRMED')""", (eid,)).fetchone()):
+                    engine.delivery.select(episode, route, "CURRENT_STATUS", 0, policy, at, self.boot, mono)
+                if worker_held:
+                    return "WORKER_DOWN" if worker_down else "AWAITING_WORKER_RECOVERY"
                 return "OVERDUE" if pending else "AWAITING_HANDOFF"
             episode["operational"] = "UP"
-            reason = "REMINDER_CANCELLED" if context.get("cancelled") else "ALL_HANDOFFS_RECORDED"
+            if context.get("worker_affected"):
+                reason = "WORKER_RECOVERED"
+            else:
+                reason = "REMINDER_CANCELLED" if context.get("cancelled") else "ALL_HANDOFFS_RECORDED"
             engine._transition(episode, "RESOLVED", reason, snapshot, at, TARGETS, evidence={"reason": reason})
-            if not context.get("cancelled"):
+            if reason != "REMINDER_CANCELLED":
                 engine.delivery.resolve(episode, policy, at, self.boot, mono)
             return reason
 
@@ -165,10 +193,13 @@ def run(args, stop):
                         raise ConfigError("CLOCK_UNTRUSTED")
                     if route["enabled"] and (previous is None or policy.digest != previous_policy):
                         transport.binding(route["primary"])
-                status = monitor.observe(args.ledger, now, mono, policy, config.digest)
+                worker = worker_state(config, now) if args.worker_down else None
+                status = monitor.observe(args.ledger, now, mono, policy, config.digest, worker)
                 attempt = monitor.dispatch(transport, policy, args.policy, now, mono, config.digest)
                 previous_policy = policy.digest
                 result = {"status": status, "attempt": attempt}
+                if args.worker_down:
+                    result["worker"] = worker
                 if isinstance(transport, FakePrimaryTransport):
                     transport.calls.clear()
             except (sqlite3.Error, ConfigError) as exc:
