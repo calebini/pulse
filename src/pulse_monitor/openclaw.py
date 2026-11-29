@@ -161,8 +161,7 @@ def _trial_environment(destination):
     return _gateway_environment(destination, home=AGENT_HOME)
 
 
-def _caleb_loop_destination(primary):
-    path = AGENT_HOME / ".pulse-qualification/whatsapp-operator/caleb-loop"
+def _caleb_loop_destination(primary, path):
     destination = _bounded_read(path, 1024, private=True).decode("ascii")
     if not re.fullmatch(r"[0-9]+(?:-[0-9]+)?@g\.us", destination) or digest(destination) != primary["destination_digest"]:
         raise ConfigError("DESTINATION_MISMATCH")
@@ -175,7 +174,7 @@ class LiveOpenClawTransport:
 
     def send(self, request, primary, policy_path):
         try:
-            destination = _caleb_loop_destination(primary)
+            destination = _caleb_loop_destination(primary, AGENT_HOME / ".pulse-qualification/whatsapp-operator/caleb-loop")
             env = _trial_environment(destination)
             policy = load_policy(policy_path)
             route = next((r for r in policy["routes"] if r["route_id"] == request["route_id"]), None)
@@ -197,11 +196,11 @@ class OverdueOpenClawTransport:
     profile = OVERDUE_OPENCLAW_PROFILE
 
     def binding(self, primary):
-        destination = _caleb_loop_destination(primary)
+        destination = _caleb_loop_destination(primary, Path("/etc/pulse/destinations/caleb-loop"))
         if primary["credential_ref"] == "agent-openclaw-local-config":
             home = AGENT_HOME
         elif primary["credential_ref"] == "pulse-overdue-gateway":
-            home = AGENT_HOME / ".config/pulse-overdue/sender"
+            home = Path("/etc/pulse/sender")
         else:
             raise ConfigError("OVERDUE_CREDENTIAL_MISMATCH")
         try:
